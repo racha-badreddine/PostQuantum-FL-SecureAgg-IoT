@@ -27,7 +27,7 @@ class ECGModel(nn.Module):
         
         self.fc2 = nn.Linear(256, 64)
         self.bn5 = nn.BatchNorm1d(64)
-        self.fc3 = nn.Linear(64, 3)
+        self.fc3 = nn.Linear(64, 5)
 
     def forward(self, x):
         # Ensure input has channel dimension: (batch_size, 1, 187)

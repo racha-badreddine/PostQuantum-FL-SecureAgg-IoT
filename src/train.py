@@ -1,18 +1,9 @@
 import torch
 import numpy as np
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
 from sklearn.metrics import classification_report, confusion_matrix, f1_score
 from model import ECGModel
 from dataset import load_mitbih
-
-
-def build_class_weights(y: torch.Tensor, num_classes: int) -> torch.Tensor:
-    counts = torch.bincount(y, minlength=num_classes).float()
-    counts = torch.clamp(counts, min=1.0)
-    weights = counts.sum() / (num_classes * counts)
-    # Cap the maximum weight to prevent minority classes from destroying precision
-    weights = torch.clamp(weights, max=10.0)
-    return weights
 
 
 def load_class_names(processed_dir: str = "data/processed") -> list[str]:
@@ -21,16 +12,16 @@ def load_class_names(processed_dir: str = "data/processed") -> list[str]:
         names = np.load(class_path)
         return [str(name) for name in names.tolist()]
     except FileNotFoundError:
-        return ["N", "S", "V"]
+        return ["N", "S", "V", "F", "Q"]
 
 def train():
     X_train, X_test, y_train, y_test = load_mitbih()
 
-    # Ensure the dataset matches our 3-class model.
+    # Ensure the dataset matches our 5-class model.
     class_names = load_class_names()
-    if len(class_names) != 3 or y_train.max() >= 3:
+    if len(class_names) != 5:
         raise RuntimeError(
-            "Dataset contains more than 3 classes! You must run 'python src/preprocess.py' first to regenerate the 3-class dataset."
+            "Dataset does not contain 5 classes! You must run 'python src/preprocess.py' first to regenerate the 5-class dataset."
         )
 
     X_train = torch.tensor(X_train, dtype=torch.float32)
@@ -39,18 +30,33 @@ def train():
     X_test = torch.tensor(X_test, dtype=torch.float32)
     y_test = torch.tensor(y_test, dtype=torch.long)
 
-    train_loader = DataLoader(TensorDataset(X_train, y_train), batch_size=64, shuffle=True)
+    # Calculate smoothed sample weights for oversampling.
+    # Pure inverse frequency causes extreme overfitting on rare classes (F, Q).
+    # Square root smoothing balances the exposure without blind memorization.
+    class_counts = torch.bincount(y_train, minlength=5)
+    class_counts = torch.clamp(class_counts, min=1)
+    class_weights = 1.0 / torch.sqrt(class_counts.float())
+    sample_weights = class_weights[y_train]
+    
+    sampler = WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(sample_weights),
+        replacement=True
+    )
+
+    train_loader = DataLoader(TensorDataset(X_train, y_train), batch_size=64, sampler=sampler)
     test_loader = DataLoader(TensorDataset(X_test, y_test), batch_size=64)
 
     model = ECGModel()
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
-    class_weights = build_class_weights(y_train, num_classes=3)
-    criterion = torch.nn.CrossEntropyLoss(weight=class_weights)
+    # We remove class weights from the loss function because the WeightedRandomSampler 
+    # already balances the batches perfectly. Using both would overcompensate.
+    criterion = torch.nn.CrossEntropyLoss()
 
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=20)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=30)
 
     # Training loop
-    for epoch in range(20):
+    for epoch in range(30):
         model.train()
         total_loss = 0
 

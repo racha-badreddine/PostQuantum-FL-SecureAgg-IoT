@@ -18,9 +18,13 @@ LABEL_MAP = {
     "S": "S",
     "V": "V",
     "E": "V",
+    "F": "F",
+    "/": "Q",
+    "f": "Q",
+    "Q": "Q",
 }
 
-CLASS_NAMES = ["N", "S", "V"]
+CLASS_NAMES = ["N", "S", "V", "F", "Q"]
 CLASS_TO_INDEX = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 
 
