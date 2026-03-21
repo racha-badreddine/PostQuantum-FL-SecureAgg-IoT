@@ -21,10 +21,17 @@ def load_class_names(processed_dir: str = "data/processed") -> list[str]:
         names = np.load(class_path)
         return [str(name) for name in names.tolist()]
     except FileNotFoundError:
-        return ["N", "S", "V", "F", "Q"]
+        return ["N", "S", "V"]
 
 def train():
     X_train, X_test, y_train, y_test = load_mitbih()
+
+    # Ensure the dataset matches our 3-class model.
+    class_names = load_class_names()
+    if len(class_names) != 3 or y_train.max() >= 3:
+        raise RuntimeError(
+            "Dataset contains more than 3 classes! You must run 'python src/preprocess.py' first to regenerate the 3-class dataset."
+        )
 
     X_train = torch.tensor(X_train, dtype=torch.float32)
     y_train = torch.tensor(y_train, dtype=torch.long)
@@ -37,7 +44,7 @@ def train():
 
     model = ECGModel()
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
-    class_weights = build_class_weights(y_train, num_classes=5)
+    class_weights = build_class_weights(y_train, num_classes=3)
     criterion = torch.nn.CrossEntropyLoss(weight=class_weights)
 
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=20)
