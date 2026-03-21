@@ -1,6 +1,5 @@
 import numpy as np
 from pathlib import Path
-from sklearn.preprocessing import StandardScaler
 
 
 def load_mitbih(processed_dir: str = "data/processed", test_size: float = 0.2, random_state: int = 42):
@@ -43,10 +42,5 @@ def load_mitbih(processed_dir: str = "data/processed", test_size: float = 0.2, r
     x_test = x[test_idx]
     y_train = y[train_idx]
     y_test = y[test_idx]
-
-    # Fit scaler on train only to avoid leakage.
-    scaler = StandardScaler()
-    x_train = scaler.fit_transform(x_train)
-    x_test = scaler.transform(x_test)
 
     return x_train, x_test, y_train, y_test
