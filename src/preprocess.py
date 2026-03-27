@@ -48,40 +48,41 @@ FEATURE_COLUMNS = [
 ]
 
 DICT_7_CLASSES = {
-	"DDoS-RSTFINFlood": "DDoS",
-	"DDoS-PSHACK_Flood": "DDoS",
-	"DDoS-SYN_Flood": "DDoS",
-	"DDoS-UDP_Flood": "DDoS",
-	"DDoS-TCP_Flood": "DDoS",
-	"DDoS-ICMP_Flood": "DDoS",
-	"DDoS-SynonymousIP_Flood": "DDoS",
-	"DDoS-ACK_Fragmentation": "DDoS",
-	"DDoS-UDP_Fragmentation": "DDoS",
-	"DDoS-ICMP_Fragmentation": "DDoS",
-	"DDoS-SlowLoris": "DDoS",
-	"DDoS-HTTP_Flood": "DDoS",
-	"DoS-UDP_Flood": "DoS",
-	"DoS-SYN_Flood": "DoS",
-	"DoS-TCP_Flood": "DoS",
-	"DoS-HTTP_Flood": "DoS",
-	"Mirai-greeth_flood": "Mirai",
-	"Mirai-greip_flood": "Mirai",
-	"Mirai-udpplain": "Mirai",
-	"Recon-PingSweep": "Recon",
-	"Recon-OSScan": "Recon",
-	"Recon-PortScan": "Recon",
-	"VulnerabilityScan": "Recon",
-	"Recon-HostDiscovery": "Recon",
-	"DNS_Spoofing": "Spoofing",
-	"MITM-ArpSpoofing": "Spoofing",
-	"BenignTraffic": "Benign",
-	"BrowserHijacking": "Web",
-	"Backdoor_Malware": "Web",
+	"DDOS-RSTFINFLOOD": "DDoS",
+	"DDOS-PSHACK_FLOOD": "DDoS",
+	"DDOS-SYN_FLOOD": "DDoS",
+	"DDOS-UDP_FLOOD": "DDoS",
+	"DDOS-TCP_FLOOD": "DDoS",
+	"DDOS-ICMP_FLOOD": "DDoS",
+	"DDOS-SYNONYMOUSIP_FLOOD": "DDoS",
+	"DDOS-ACK_FRAGMENTATION": "DDoS",
+	"DDOS-UDP_FRAGMENTATION": "DDoS",
+	"DDOS-ICMP_FRAGMENTATION": "DDoS",
+	"DDOS-SLOWLORIS": "DDoS",
+	"DDOS-HTTP_FLOOD": "DDoS",
+	"DOS-UDP_FLOOD": "DoS",
+	"DOS-SYN_FLOOD": "DoS",
+	"DOS-TCP_FLOOD": "DoS",
+	"DOS-HTTP_FLOOD": "DoS",
+	"MIRAI-GREETH_FLOOD": "Mirai",
+	"MIRAI-GREIP_FLOOD": "Mirai",
+	"MIRAI-UDPPLAIN": "Mirai",
+	"RECON-PINGSWEEP": "Recon",
+	"RECON-OSSCAN": "Recon",
+	"RECON-PORTSCAN": "Recon",
+	"VULNERABILITYSCAN": "Recon",
+	"RECON-HOSTDISCOVERY": "Recon",
+	"DNS_SPOOFING": "Spoofing",
+	"MITM-ARPSPOOFING": "Spoofing",
+	"BENIGN": "Benign",
+	"BENIGNTRAFFIC": "Benign",
+	"BROWSERHIJACKING": "Web",
+	"BACKDOOR_MALWARE": "Web",
 	"XSS": "Web",
-	"Uploading_Attack": "Web",
-	"SqlInjection": "Web",
-	"CommandInjection": "Web",
-	"DictionaryBruteForce": "BruteForce",
+	"UPLOADING_ATTACK": "Web",
+	"SQLINJECTION": "Web",
+	"COMMANDINJECTION": "Web",
+	"DICTIONARYBRUTEFORCE": "BruteForce",
 }
 
 DICT_2_CLASSES = {k: "Attack" for k in DICT_7_CLASSES.keys()}
@@ -98,12 +99,13 @@ def prepare_features(df: pd.DataFrame, feature_columns: list[str]) -> pd.DataFra
 
 
 def map_labels(y: pd.Series, label_mode: int) -> pd.Series:
+	normalized = y.astype(str).str.strip().str.upper()
 	if label_mode == 34:
-		return y
+		return normalized
 	if label_mode == 8:
-		return y.map(DICT_7_CLASSES)
+		return normalized.map(DICT_7_CLASSES)
 	if label_mode == 2:
-		return y.map(DICT_2_CLASSES)
+		return normalized.map(DICT_2_CLASSES)
 	raise ValueError("label_mode must be one of: 34, 8, 2")
 
 

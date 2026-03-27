@@ -27,13 +27,25 @@ python -m pip install -r requirements.txt
 
 Example for 8-class task:
 
-python -m src.train --dataset-dir ./data/MERGED_CSV --label-column Label --label-mode 8 --train-ratio 0.2 --artifact-path ./artifacts/model_8cls.joblib
+python -m src.train --dataset-dir ./data/MERGED_CSV --label-column Label --label-mode 8 --train-ratio 0.8 --model-type sgd_logistic --artifact-path ./artifacts/model_8cls.joblib
 
 Other label modes:
 
 - 34 for original labels
 - 8 for grouped classes
 - 2 for Attack vs Benign
+
+Model choices:
+
+- sgd_logistic (default)
+- sgd_hinge
+- passive_aggressive
+
+Important split behavior:
+
+- All CSV files are discovered from the dataset directory.
+- Files are shuffled with a fixed random seed before splitting.
+- `train-ratio` controls the percentage of files used for training.
 
 Training output includes:
 
