@@ -5,20 +5,28 @@ from pathlib import Path
 
 import pandas as pd
 
-from .model import load_artifact
-from .preprocess import prepare_features
+from .model import TorchMLPClassifier, load_artifact
+from .preprocess import prepare_inference_features
 
 
 def predict_from_csv(artifact_path: str, input_csv: str, output_csv: str | None = None) -> pd.DataFrame:
     artifact = load_artifact(artifact_path)
-    model = artifact["model"]
+    model = artifact.get("model")
+    if model is None and "torch_training" in artifact:
+        model = TorchMLPClassifier.from_artifact(artifact["torch_training"])
+    if model is None:
+        raise ValueError("Artifact does not contain a valid model payload")
+
     scaler = artifact["scaler"]
+    label_encoder = artifact["label_encoder"]
     feature_columns = artifact["feature_columns"]
+    drop_columns = artifact.get("drop_columns", [])
 
     df = pd.read_csv(input_csv)
-    x = prepare_features(df, feature_columns)
-    x_scaled = scaler.transform(x)
-    y_pred = model.predict(x_scaled)
+    x_prepared = prepare_inference_features(df, feature_columns=feature_columns, drop_columns=drop_columns)
+    x_scaled = scaler.transform(x_prepared)
+    y_pred_enc = model.predict(x_scaled)
+    y_pred = label_encoder.inverse_transform(y_pred_enc)
 
     result = df.copy()
     result["prediction"] = y_pred
