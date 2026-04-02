@@ -26,7 +26,15 @@ python -m pip install -r requirements.txt
 
 ## Train
 
-Example (8-class grouped labels, 300k sampled rows):
+Default flow now loads parameters from a JSON config file:
+
+python -m src.train --config ./configs/train_config.json
+
+You can still override any setting from CLI (CLI values take precedence over config values):
+
+python -m src.train --config ./configs/train_config.json --max-iter 30 --optimizer adamw --scheduler cosine
+
+Example (8-class grouped labels, 300k sampled rows) using only CLI:
 
 python -m src.train --dataset-dir ./data/MERGED_CSV --label-column Label --label-mode 8 --sample-size 300000 --test-size 0.2 --max-iter 30 --batch-size 2048 --learning-rate-init 0.001 --artifact-path ./artifacts/mlp_8cls_torch.joblib
 
@@ -51,6 +59,8 @@ Optional useful arguments:
 - `--scheduler none|cosine|plateau`.
 - `--weight-decay`, `--label-smoothing`, `--grad-clip-norm`.
 - `--no-batch-norm` to disable batch normalization layers.
+- `--config` to load all parameters from a JSON file.
+- `--run-log-path` to control where training logs are saved.
 
 Recommended for imbalanced 8-class task:
 
@@ -67,8 +77,23 @@ Training output includes:
 - macro precision
 - macro recall
 - macro F1
+- weighted/micro precision/recall/F1
+- balanced accuracy
+- Cohen kappa and Matthews correlation coefficient
+- top-2 accuracy and log loss
 - torch test loss and test accuracy
 - best validation epoch/loss from early stopping
+- confusion matrix and per-class metrics (in artifact + run log)
+
+Each run also writes a text log with:
+
+- full effective config
+- epoch-by-epoch train/validation losses and accuracies
+- learning rate per epoch
+- global and per-class metrics
+- confusion matrix
+
+If `--run-log-path` is not provided, logs are saved under `./artifacts/logs/` with a timestamp.
 
 Performance-focused example:
 

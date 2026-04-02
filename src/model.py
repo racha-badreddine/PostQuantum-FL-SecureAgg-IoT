@@ -55,7 +55,7 @@ class TorchMLPClassifier:
 		optimizer_name: str = "adamw",
 		scheduler_name: str = "none",
 		scheduler_t_max: int | None = None,
-		scheduler_patience: int = 2,
+		scheduler_patience: int = 3,
 		scheduler_factor: float = 0.5,
 		min_learning_rate: float = 1e-6,
 		label_smoothing: float = 0.0,
@@ -166,7 +166,7 @@ class TorchMLPClassifier:
 			yb = yb.to(self.device)
 
 			if training:
-				optimizer.zero_grad()
+				optimizer.zero_grad(set_to_none=True)
 
 			with torch.set_grad_enabled(training):
 				logits = self.model(xb)
@@ -419,4 +419,3 @@ def save_artifact(path: str | Path, payload: dict[str, Any]) -> None:
 
 def load_artifact(path: str | Path) -> dict[str, Any]:
 	return joblib.load(path)
-
