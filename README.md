@@ -7,13 +7,14 @@ Centralized baseline pipeline for CICIoT2023 that is ready to evolve into federa
 - data/MERGED_CSV: CICIoT2023 merged CSV files.
 - src/dataset.py: file listing and reproducible sampling across all CSV files.
 - src/preprocess.py: label mapping, NaN/inf handling, column dropping, encoding, normalization.
-- src/model.py: pure PyTorch MLP with explicit train/eval loops and artifact save/load.
+- src/model.py: pure PyTorch MLP + 1D CNN (tabular) with explicit train/eval loops and artifact save/load.
 - src/train.py: end-to-end centralized training and evaluation.
 - src/predict.py: inference from saved artifact.
 
 ## Baseline Design
 
 - Simple and stable: pure PyTorch MLP baseline.
+- Strong tabular deep baseline: 1D CNN with Conv backbone + dense head for local feature interactions.
 - Flower-ready: model state dict and config are saved in the artifact.
 - Reproducible: deterministic sampling and split with `--random-state`.
 - FL-compatible: same clean tabular preprocessing can be reused in client-side training later.
@@ -38,6 +39,10 @@ Example (8-class grouped labels, 300k sampled rows) using only CLI:
 
 python -m src.train --dataset-dir ./data/MERGED_CSV --label-column Label --label-mode 8 --sample-size 300000 --test-size 0.2 --max-iter 30 --batch-size 2048 --learning-rate-init 0.001 --artifact-path ./artifacts/mlp_8cls_torch.joblib
 
+CNN example (recommended starting point for your dataset):
+
+python -m src.train --dataset-dir ./data/MERGED_CSV --label-column Label --label-mode 8 --sample-size 500000 --test-size 0.2 --model-type cnn --cnn-channels 64,128,256 --cnn-kernel-size 5 --cnn-stride 1 --hidden-layer-sizes 256,128 --dropout 0.25 --max-iter 60 --batch-size 1024 --learning-rate-init 0.001 --optimizer adamw --scheduler cosine --weight-decay 0.00001 --label-smoothing 0.03 --grad-clip-norm 1.0 --artifact-path ./artifacts/cnn_8cls_torch_tuned_v1.joblib
+
 Other label modes:
 
 - 34 for original labels
@@ -52,12 +57,17 @@ Optional useful arguments:
 
 - `--drop-columns "col1,col2,col3"` to remove non-useful fields.
 - `--hidden-layer-sizes "512,256,128"` to control MLP depth/width.
+- `--model-type mlp|cnn` to choose architecture.
+- `--cnn-channels "64,128,256"` for Conv1D backbone width (CNN mode).
+- `--cnn-kernel-size` and `--cnn-stride` for CNN receptive field.
 - `--dropout` for regularization.
 - `--max-iter` to control epochs/iterations.
 - `--batch-size` and `--learning-rate-init` for optimization control.
 - `--optimizer adamw|adam|sgd`.
 - `--scheduler none|cosine|plateau`.
 - `--weight-decay`, `--label-smoothing`, `--grad-clip-norm`.
+- `--log-every N` to print live progress every N epochs.
+- `--quiet` to disable epoch-by-epoch live console logs.
 - `--no-batch-norm` to disable batch normalization layers.
 - `--config` to load all parameters from a JSON file.
 - `--run-log-path` to control where training logs are saved.
@@ -67,6 +77,26 @@ Recommended for imbalanced 8-class task:
 - Keep sample size in 300k to 500k.
 - Start with `--max-iter 30` and increase if underfitting.
 - Try `--optimizer adamw --scheduler cosine --label-smoothing 0.05` for better generalization.
+
+CNN recommendation for your current setup:
+
+- Start with `--model-type cnn --sample-size 500000`.
+- Use `--cnn-channels 64,128,256 --cnn-kernel-size 5 --hidden-layer-sizes 256,128`.
+- Keep `--optimizer adamw --scheduler cosine --label-smoothing 0.03 --grad-clip-norm 1.0`.
+- Compare by `f1_macro`, `balanced_accuracy`, and per-class recall (not only accuracy).
+
+If you observe collapse to a rare class (for example most DDoS/DoS predicted as BruteForce), use these configs:
+
+- `./configs/train_config_cnn_tuned_v2_softweights.json`:
+	softened and clipped class weights (`class_weight_power=0.35`, clip range `0.5..25`).
+- `./configs/train_config_cnn_tuned_v2_noweights.json`:
+	no class weights baseline (`no_class_weights=true`).
+
+Quick rerun commands:
+
+python -m src.train --config ./configs/train_config_cnn_tuned_v2_softweights.json --log-every 1
+
+python -m src.train --config ./configs/train_config_cnn_tuned_v2_noweights.json --log-every 1
 
 Training output includes:
 
@@ -94,6 +124,13 @@ Each run also writes a text log with:
 - confusion matrix
 
 If `--run-log-path` is not provided, logs are saved under `./artifacts/logs/` with a timestamp.
+
+Real-time visibility while training:
+
+- Console now prints live epoch logs by default.
+- For less noisy output, use `--log-every 2` (or larger).
+- Every run also writes a live log file (same name as run log with `_live` suffix) that is updated during training.
+- To monitor real-time file logs: `Get-Content ./artifacts/logs/<your_log_file>_live.txt -Wait`.
 
 Performance-focused example:
 

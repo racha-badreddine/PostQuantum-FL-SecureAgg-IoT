@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from collections.abc import Callable
 
 import joblib
 import numpy as np
@@ -41,6 +42,70 @@ class MLPNet(nn.Module):
 		return self.layers(x)
 
 
+class CNN1DNet(nn.Module):
+	def __init__(
+		self,
+		input_dim: int,
+		conv_channels: tuple[int, ...],
+		head_hidden_dims: tuple[int, ...],
+		num_classes: int,
+		dropout: float,
+		kernel_size: int,
+		stride: int,
+		use_batch_norm: bool,
+	):
+		super().__init__()
+		if len(conv_channels) == 0:
+			raise ValueError("conv_channels must contain at least one channel size")
+		if kernel_size <= 0:
+			raise ValueError("kernel_size must be > 0")
+		if stride <= 0:
+			raise ValueError("stride must be > 0")
+
+		padding = kernel_size // 2
+		conv_layers: list[nn.Module] = []
+		in_channels = 1
+		for out_channels in conv_channels:
+			conv_layers.append(
+				nn.Conv1d(
+					in_channels=in_channels,
+					out_channels=out_channels,
+					kernel_size=kernel_size,
+					stride=stride,
+					padding=padding,
+				)
+			)
+			if use_batch_norm:
+				conv_layers.append(nn.BatchNorm1d(out_channels))
+			conv_layers.append(nn.ReLU())
+			conv_layers.append(nn.Dropout(dropout))
+			in_channels = out_channels
+
+		self.conv_backbone = nn.Sequential(*conv_layers)
+		self.pool = nn.AdaptiveAvgPool1d(1)
+
+		head_layers: list[nn.Module] = []
+		prev_dim = conv_channels[-1]
+		for hidden_dim in head_hidden_dims:
+			head_layers.append(nn.Linear(prev_dim, hidden_dim))
+			if use_batch_norm:
+				head_layers.append(nn.BatchNorm1d(hidden_dim))
+			head_layers.append(nn.ReLU())
+			head_layers.append(nn.Dropout(dropout))
+			prev_dim = hidden_dim
+		head_layers.append(nn.Linear(prev_dim, num_classes))
+		self.head = nn.Sequential(*head_layers)
+
+		self.input_dim = input_dim
+
+	def forward(self, x: torch.Tensor) -> torch.Tensor:
+		x = x.unsqueeze(1)
+		x = self.conv_backbone(x)
+		x = self.pool(x)
+		x = x.reshape(x.shape[0], -1)
+		return self.head(x)
+
+
 class TorchMLPClassifier:
 	def __init__(
 		self,
@@ -65,6 +130,8 @@ class TorchMLPClassifier:
 		validation_split: float = 0.1,
 		random_state: int = 42,
 		device: str | None = None,
+		verbose: bool = True,
+		log_every: int = 1,
 	):
 		self.input_dim = input_dim
 		self.num_classes = num_classes
@@ -87,6 +154,8 @@ class TorchMLPClassifier:
 		self.validation_split = validation_split
 		self.random_state = random_state
 		self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+		self.verbose = verbose
+		self.log_every = max(1, int(log_every))
 		self.is_fitted = False
 		self.best_epoch = -1
 		self.best_val_loss = float("inf")
@@ -187,11 +256,28 @@ class TorchMLPClassifier:
 		accuracy = correct / max(1, total)
 		return avg_loss, accuracy
 
-	def fit(self, x: np.ndarray, y: np.ndarray, class_weights: np.ndarray | None = None) -> dict[str, Any]:
+	def _emit_log(self, message: str, live_log_fn: Callable[[str], None] | None = None) -> None:
+		if self.verbose:
+			print(message, flush=True)
+		if live_log_fn is not None:
+			live_log_fn(message)
+
+	def fit(
+		self,
+		x: np.ndarray,
+		y: np.ndarray,
+		class_weights: np.ndarray | None = None,
+		live_log_fn: Callable[[str], None] | None = None,
+	) -> dict[str, Any]:
 		torch.manual_seed(self.random_state)
 		np.random.seed(self.random_state)
 		self.best_epoch = -1
 		self.best_val_loss = float("inf")
+		self._emit_log(
+			f"[train] device={self.device} | model={self.__class__.__name__} | "
+			f"epochs={self.epochs} | batch_size={self.batch_size}",
+			live_log_fn=live_log_fn,
+		)
 
 		x_train, x_val, y_train, y_val = train_test_split(
 			x,
@@ -238,6 +324,15 @@ class TorchMLPClassifier:
 				else:
 					scheduler.step()
 
+			if self.verbose and ((epoch + 1) % self.log_every == 0 or epoch == 0 or epoch == self.epochs - 1):
+				self._emit_log(
+					f"[epoch {epoch + 1:03d}/{self.epochs:03d}] "
+					f"lr={float(optimizer.param_groups[0]['lr']):.6g} "
+					f"train_loss={train_loss:.6f} train_acc={train_acc:.4f} "
+					f"val_loss={val_loss:.6f} val_acc={val_acc:.4f}",
+					live_log_fn=live_log_fn,
+				)
+
 			if val_loss < self.best_val_loss:
 				self.best_val_loss = val_loss
 				self.best_epoch = epoch
@@ -250,6 +345,11 @@ class TorchMLPClassifier:
 
 		if best_state is not None:
 			self.model.load_state_dict(best_state)
+
+		self._emit_log(
+			f"[train] done | best_epoch={self.best_epoch + 1} | best_val_loss={self.best_val_loss:.6f}",
+			live_log_fn=live_log_fn,
+		)
 
 		self.is_fitted = True
 		return {
@@ -304,6 +404,7 @@ class TorchMLPClassifier:
 
 	def to_artifact(self) -> dict[str, Any]:
 		return {
+			"model_type": "mlp",
 			"model_state_dict": {k: v.detach().cpu() for k, v in self.model.state_dict().items()},
 			"model_config": {
 				"input_dim": self.input_dim,
@@ -326,6 +427,8 @@ class TorchMLPClassifier:
 				"patience": self.patience,
 				"validation_split": self.validation_split,
 				"random_state": self.random_state,
+				"verbose": self.verbose,
+				"log_every": self.log_every,
 			},
 			"training_history": self.history,
 			"best_epoch": self.best_epoch,
@@ -357,6 +460,128 @@ class TorchMLPClassifier:
 			validation_split=float(config["validation_split"]),
 			random_state=int(config["random_state"]),
 			device=device,
+			verbose=bool(config.get("verbose", True)),
+			log_every=int(config.get("log_every", 1)),
+		)
+		state_dict = payload["model_state_dict"]
+		model.model.load_state_dict(state_dict)
+		model.model.to(model.device)
+		model.history = payload.get("training_history", model.history)
+		model.best_epoch = int(payload.get("best_epoch", -1))
+		model.best_val_loss = float(payload.get("best_val_loss", float("inf")))
+		model.is_fitted = True
+		return model
+
+
+class TorchCNNClassifier(TorchMLPClassifier):
+	def __init__(
+		self,
+		input_dim: int,
+		num_classes: int,
+		conv_channels: tuple[int, ...] = (64, 128, 256),
+		head_hidden_dims: tuple[int, ...] = (256, 128),
+		dropout: float = 0.2,
+		kernel_size: int = 5,
+		stride: int = 1,
+		learning_rate: float = 1e-3,
+		batch_size: int = 2048,
+		epochs: int = 25,
+		weight_decay: float = 1e-5,
+		optimizer_name: str = "adamw",
+		scheduler_name: str = "none",
+		scheduler_t_max: int | None = None,
+		scheduler_patience: int = 3,
+		scheduler_factor: float = 0.5,
+		min_learning_rate: float = 1e-6,
+		label_smoothing: float = 0.0,
+		grad_clip_norm: float = 0.0,
+		use_batch_norm: bool = True,
+		patience: int = 5,
+		validation_split: float = 0.1,
+		random_state: int = 42,
+		device: str | None = None,
+		verbose: bool = True,
+		log_every: int = 1,
+	):
+		self.conv_channels = conv_channels
+		self.kernel_size = kernel_size
+		self.stride = stride
+		super().__init__(
+			input_dim=input_dim,
+			num_classes=num_classes,
+			hidden_dims=head_hidden_dims,
+			dropout=dropout,
+			learning_rate=learning_rate,
+			batch_size=batch_size,
+			epochs=epochs,
+			weight_decay=weight_decay,
+			optimizer_name=optimizer_name,
+			scheduler_name=scheduler_name,
+			scheduler_t_max=scheduler_t_max,
+			scheduler_patience=scheduler_patience,
+			scheduler_factor=scheduler_factor,
+			min_learning_rate=min_learning_rate,
+			label_smoothing=label_smoothing,
+			grad_clip_norm=grad_clip_norm,
+			use_batch_norm=use_batch_norm,
+			patience=patience,
+			validation_split=validation_split,
+			random_state=random_state,
+			device=device,
+			verbose=verbose,
+			log_every=log_every,
+		)
+
+	def _build_model(self) -> nn.Module:
+		return CNN1DNet(
+			input_dim=self.input_dim,
+			conv_channels=self.conv_channels,
+			head_hidden_dims=self.hidden_dims,
+			num_classes=self.num_classes,
+			dropout=self.dropout,
+			kernel_size=self.kernel_size,
+			stride=self.stride,
+			use_batch_norm=self.use_batch_norm,
+		)
+
+	def to_artifact(self) -> dict[str, Any]:
+		payload = super().to_artifact()
+		payload["model_type"] = "cnn"
+		payload["model_config"]["conv_channels"] = self.conv_channels
+		payload["model_config"]["kernel_size"] = self.kernel_size
+		payload["model_config"]["stride"] = self.stride
+		return payload
+
+	@classmethod
+	def from_artifact(cls, payload: dict[str, Any], device: str | None = None) -> TorchCNNClassifier:
+		config = payload["model_config"]
+		model = cls(
+			input_dim=int(config["input_dim"]),
+			num_classes=int(config["num_classes"]),
+			conv_channels=tuple(config.get("conv_channels", (64, 128, 256))),
+			head_hidden_dims=tuple(config.get("hidden_dims", (256, 128))),
+			dropout=float(config["dropout"]),
+			kernel_size=int(config.get("kernel_size", 5)),
+			stride=int(config.get("stride", 1)),
+			learning_rate=float(config["learning_rate"]),
+			batch_size=int(config["batch_size"]),
+			epochs=int(config["epochs"]),
+			weight_decay=float(config["weight_decay"]),
+			optimizer_name=str(config.get("optimizer_name", "adamw")),
+			scheduler_name=str(config.get("scheduler_name", "none")),
+			scheduler_t_max=config.get("scheduler_t_max"),
+			scheduler_patience=int(config.get("scheduler_patience", 2)),
+			scheduler_factor=float(config.get("scheduler_factor", 0.5)),
+			min_learning_rate=float(config.get("min_learning_rate", 1e-6)),
+			label_smoothing=float(config.get("label_smoothing", 0.0)),
+			grad_clip_norm=float(config.get("grad_clip_norm", 0.0)),
+			use_batch_norm=bool(config.get("use_batch_norm", True)),
+			patience=int(config["patience"]),
+			validation_split=float(config["validation_split"]),
+			random_state=int(config["random_state"]),
+			device=device,
+			verbose=bool(config.get("verbose", True)),
+			log_every=int(config.get("log_every", 1)),
 		)
 		state_dict = payload["model_state_dict"]
 		model.model.load_state_dict(state_dict)
@@ -387,6 +612,8 @@ def build_mlp_model(
 	label_smoothing: float = 0.0,
 	grad_clip_norm: float = 0.0,
 	use_batch_norm: bool = True,
+	verbose: bool = True,
+	log_every: int = 1,
 ) -> TorchMLPClassifier:
 	hidden_dims = tuple(hidden_layer_sizes)
 	return TorchMLPClassifier(
@@ -408,7 +635,68 @@ def build_mlp_model(
 		grad_clip_norm=grad_clip_norm,
 		use_batch_norm=use_batch_norm,
 		random_state=random_state,
+		verbose=verbose,
+		log_every=log_every,
 	)
+
+
+def build_cnn_model(
+	input_dim: int,
+	num_classes: int,
+	random_state: int = 42,
+	conv_channels: tuple[int, ...] = (64, 128, 256),
+	head_hidden_dims: tuple[int, ...] = (256, 128),
+	dropout: float = 0.3,
+	kernel_size: int = 5,
+	stride: int = 1,
+	max_iter: int = 60,
+	batch_size: int = 1024,
+	learning_rate_init: float = 1e-3,
+	weight_decay: float = 1e-5,
+	optimizer_name: str = "adamw",
+	scheduler_name: str = "none",
+	scheduler_t_max: int | None = None,
+	scheduler_patience: int = 2,
+	scheduler_factor: float = 0.5,
+	min_learning_rate: float = 1e-6,
+	label_smoothing: float = 0.0,
+	grad_clip_norm: float = 0.0,
+	use_batch_norm: bool = True,
+	verbose: bool = True,
+	log_every: int = 1,
+) -> TorchCNNClassifier:
+	return TorchCNNClassifier(
+		input_dim=input_dim,
+		num_classes=num_classes,
+		conv_channels=tuple(conv_channels),
+		head_hidden_dims=tuple(head_hidden_dims),
+		dropout=dropout,
+		kernel_size=kernel_size,
+		stride=stride,
+		learning_rate=learning_rate_init,
+		batch_size=batch_size,
+		epochs=max_iter,
+		weight_decay=weight_decay,
+		optimizer_name=optimizer_name,
+		scheduler_name=scheduler_name,
+		scheduler_t_max=scheduler_t_max,
+		scheduler_patience=scheduler_patience,
+		scheduler_factor=scheduler_factor,
+		min_learning_rate=min_learning_rate,
+		label_smoothing=label_smoothing,
+		grad_clip_norm=grad_clip_norm,
+		use_batch_norm=use_batch_norm,
+		random_state=random_state,
+		verbose=verbose,
+		log_every=log_every,
+	)
+
+
+def load_torch_classifier_from_artifact(payload: dict[str, Any], device: str | None = None) -> TorchMLPClassifier | TorchCNNClassifier:
+	model_type = str(payload.get("model_type", "mlp")).lower()
+	if model_type == "cnn":
+		return TorchCNNClassifier.from_artifact(payload, device=device)
+	return TorchMLPClassifier.from_artifact(payload, device=device)
 
 
 def save_artifact(path: str | Path, payload: dict[str, Any]) -> None:

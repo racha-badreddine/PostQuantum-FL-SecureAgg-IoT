@@ -24,11 +24,19 @@ from sklearn.model_selection import train_test_split
 from sklearn.utils.class_weight import compute_class_weight
 
 from .dataset import list_csv_files, sample_rows_from_files
-from .model import build_mlp_model, save_artifact
+from .model import build_cnn_model, build_mlp_model, save_artifact
 from .preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
 
 
+def resolve_live_log_path(run_log_path: str) -> Path:
+	run_path = Path(run_log_path)
+	if run_path.suffix:
+		return run_path.with_name(f"{run_path.stem}_live{run_path.suffix}")
+	return run_path.with_name(f"{run_path.name}_live.log")
+
+
 def train_and_evaluate(
+	model_type: str,
 	dataset_dir: str,
 	label_column: str,
 	label_mode: int,
@@ -52,11 +60,17 @@ def train_and_evaluate(
 	label_smoothing: float,
 	grad_clip_norm: float,
 	use_batch_norm: bool,
+	verbose: bool,
+	log_every: int,
+	cnn_channels: tuple[int, ...],
+	cnn_kernel_size: int,
+	cnn_stride: int,
 	class_weight_power: float,
 	class_weight_clip_min: float | None,
 	class_weight_clip_max: float | None,
 	artifact_path: str,
 	run_log_path: str,
+	live_log_path: str,
 	run_config: dict[str, Any],
 ) -> dict[str, Any]:
 	if not 0 < test_size < 1:
@@ -99,27 +113,79 @@ def train_and_evaluate(
 			clip_max=class_weight_clip_max,
 		)
 
-	model = build_mlp_model(
-		input_dim=x_train_scaled.shape[1],
-		num_classes=len(label_encoder.classes_),
-		random_state=random_state,
-		hidden_layer_sizes=hidden_layer_sizes,
-		dropout=dropout,
-		max_iter=max_iter,
-		batch_size=batch_size,
-		learning_rate_init=learning_rate_init,
-		weight_decay=weight_decay,
-		optimizer_name=optimizer_name,
-		scheduler_name=scheduler_name,
-		scheduler_t_max=scheduler_t_max,
-		scheduler_patience=scheduler_patience,
-		scheduler_factor=scheduler_factor,
-		min_learning_rate=min_learning_rate,
-		label_smoothing=label_smoothing,
-		grad_clip_norm=grad_clip_norm,
-		use_batch_norm=use_batch_norm,
+	if model_type == "cnn":
+		model = build_cnn_model(
+			input_dim=x_train_scaled.shape[1],
+			num_classes=len(label_encoder.classes_),
+			random_state=random_state,
+			conv_channels=cnn_channels,
+			head_hidden_dims=hidden_layer_sizes,
+			dropout=dropout,
+			kernel_size=cnn_kernel_size,
+			stride=cnn_stride,
+			max_iter=max_iter,
+			batch_size=batch_size,
+			learning_rate_init=learning_rate_init,
+			weight_decay=weight_decay,
+			optimizer_name=optimizer_name,
+			scheduler_name=scheduler_name,
+			scheduler_t_max=scheduler_t_max,
+			scheduler_patience=scheduler_patience,
+			scheduler_factor=scheduler_factor,
+			min_learning_rate=min_learning_rate,
+			label_smoothing=label_smoothing,
+			grad_clip_norm=grad_clip_norm,
+			use_batch_norm=use_batch_norm,
+			verbose=verbose,
+			log_every=log_every,
+		)
+	else:
+		model = build_mlp_model(
+			input_dim=x_train_scaled.shape[1],
+			num_classes=len(label_encoder.classes_),
+			random_state=random_state,
+			hidden_layer_sizes=hidden_layer_sizes,
+			dropout=dropout,
+			max_iter=max_iter,
+			batch_size=batch_size,
+			learning_rate_init=learning_rate_init,
+			weight_decay=weight_decay,
+			optimizer_name=optimizer_name,
+			scheduler_name=scheduler_name,
+			scheduler_t_max=scheduler_t_max,
+			scheduler_patience=scheduler_patience,
+			scheduler_factor=scheduler_factor,
+			min_learning_rate=min_learning_rate,
+			label_smoothing=label_smoothing,
+			grad_clip_norm=grad_clip_norm,
+			use_batch_norm=use_batch_norm,
+			verbose=verbose,
+			log_every=log_every,
+		)
+
+	live_path_obj = Path(live_log_path)
+	live_path_obj.parent.mkdir(parents=True, exist_ok=True)
+	live_path_obj.write_text(
+		"\n".join(
+			[
+				"=" * 88,
+				f"Live training log started: {datetime.now().isoformat(timespec='seconds')}",
+				f"Model type: {model_type}",
+				f"Device: {model.device}",
+				f"Dataset dir: {dataset_dir}",
+				f"Run log path: {Path(run_log_path).resolve()}",
+				"=" * 88,
+			]
+		)
+		+ "\n",
+		encoding="utf-8",
 	)
-	fit_summary = model.fit(x_train_scaled, y_train_enc, class_weights=class_weights)
+
+	def append_live_log(line: str) -> None:
+		with live_path_obj.open("a", encoding="utf-8") as handle:
+			handle.write(line + "\n")
+
+	fit_summary = model.fit(x_train_scaled, y_train_enc, class_weights=class_weights, live_log_fn=append_live_log)
 	test_eval = model.evaluate(x_test_scaled, y_test_enc, class_weights=class_weights)
 	y_pred_enc = model.predict(x_test_scaled)
 	y_proba = model.predict_proba(x_test_scaled)
@@ -169,6 +235,7 @@ def train_and_evaluate(
 		"num_features": float(prep_stats["num_features"]),
 		"num_classes": float(len(label_encoder.classes_)),
 		"model_backend": "torch",
+		"model_type": model_type,
 		"use_class_weights": use_class_weights,
 		"class_weight_power": class_weight_power,
 		"class_weight_clip_min": class_weight_clip_min,
@@ -195,7 +262,10 @@ def train_and_evaluate(
 	print(f"Classes used: {len(label_encoder.classes_)}")
 	print(f"Train rows: {len(y_train)} | Test rows: {len(y_test)}")
 	print(f"Eval class distribution: {dict(eval_class_counts)}")
+	print(f"Model type: {model_type}")
 	print(f"Hidden layers: {hidden_layer_sizes}")
+	if model_type == "cnn":
+		print(f"CNN channels: {cnn_channels} | kernel_size: {cnn_kernel_size} | stride: {cnn_stride}")
 	print(f"Optimizer: {optimizer_name} | Scheduler: {scheduler_name}")
 	if class_weights is not None:
 		print(
@@ -220,7 +290,7 @@ def train_and_evaluate(
 		artifact_path,
 		{
 			"model": model,
-			"model_type": "mlp",
+			"model_type": model_type,
 			"model_backend": "torch",
 			"scaler": scaler,
 			"label_encoder": label_encoder,
@@ -236,6 +306,9 @@ def train_and_evaluate(
 			"learning_rate_init": learning_rate_init,
 			"weight_decay": weight_decay,
 			"hidden_layer_sizes": list(hidden_layer_sizes),
+			"cnn_channels": list(cnn_channels),
+			"cnn_kernel_size": cnn_kernel_size,
+			"cnn_stride": cnn_stride,
 			"dropout": dropout,
 			"optimizer_name": optimizer_name,
 			"scheduler_name": scheduler_name,
@@ -250,6 +323,7 @@ def train_and_evaluate(
 			"torch_training": model.to_artifact(),
 			"metrics": metrics,
 			"run_log_path": str(Path(run_log_path).resolve()),
+			"live_log_path": str(live_path_obj.resolve()),
 			"run_config": run_config,
 		},
 	)
@@ -303,9 +377,10 @@ def parse_args() -> argparse.Namespace:
 	config_values = load_training_config(pre_args.config)
 
 	parser = argparse.ArgumentParser(
-		description="Train centralized CICIoT baseline with MLP",
+		description="Train centralized CICIoT baseline with MLP or CNN",
 		parents=[pre_parser],
 	)
+	parser.add_argument("--model-type", choices=["mlp", "cnn"], default="mlp")
 	parser.add_argument("--dataset-dir", default="./data/MERGED_CSV", help="Path to directory of CSV files")
 	parser.add_argument("--label-column", default="Label", help="Target column name")
 	parser.add_argument("--label-mode", type=int, choices=[34, 8, 2], default=8)
@@ -325,8 +400,15 @@ def parse_args() -> argparse.Namespace:
 	parser.add_argument(
 		"--hidden-layer-sizes",
 		default="512,256,128",
-		help="Comma separated hidden layer sizes, e.g. 512,256,128",
+		help="Comma separated hidden layer sizes, e.g. 512,256,128 (MLP layers or CNN head layers)",
 	)
+	parser.add_argument(
+		"--cnn-channels",
+		default="64,128,256",
+		help="Comma separated Conv1D channels for CNN backbone, e.g. 64,128,256",
+	)
+	parser.add_argument("--cnn-kernel-size", type=int, default=5)
+	parser.add_argument("--cnn-stride", type=int, default=1)
 	parser.add_argument("--dropout", type=float, default=0.3)
 	parser.add_argument("--max-iter", type=int, default=60)
 	parser.add_argument("--batch-size", type=int, default=1024)
@@ -340,6 +422,8 @@ def parse_args() -> argparse.Namespace:
 	parser.add_argument("--min-learning-rate", type=float, default=1e-6)
 	parser.add_argument("--label-smoothing", type=float, default=0.0)
 	parser.add_argument("--grad-clip-norm", type=float, default=0.0)
+	parser.add_argument("--quiet", action="store_true", help="Disable epoch-level real-time console logs")
+	parser.add_argument("--log-every", type=int, default=1, help="Print one progress line every N epochs")
 	parser.add_argument(
 		"--class-weight-power",
 		type=float,
@@ -381,6 +465,19 @@ def parse_hidden_layer_sizes(value: str | list[int] | tuple[int, ...]) -> tuple[
 	if any(v <= 0 for v in hidden_sizes):
 		raise ValueError("hidden-layer-sizes values must be > 0")
 	return hidden_sizes
+
+
+def parse_positive_int_tuple(value: str | list[int] | tuple[int, ...], arg_name: str) -> tuple[int, ...]:
+	if isinstance(value, str):
+		parts = [p.strip() for p in value.split(",") if p.strip()]
+		parsed = tuple(int(p) for p in parts)
+	else:
+		parsed = tuple(int(v) for v in value)
+	if not parsed:
+		raise ValueError(f"{arg_name} must contain at least one integer")
+	if any(v <= 0 for v in parsed):
+		raise ValueError(f"{arg_name} values must be > 0")
+	return parsed
 
 
 def resolve_run_log_path(run_log_path: str | None, artifact_path: str) -> Path:
@@ -494,10 +591,19 @@ def main() -> None:
 	args = parse_args()
 	drop_columns = normalize_drop_columns(args.drop_columns)
 	hidden_layer_sizes = parse_hidden_layer_sizes(args.hidden_layer_sizes)
+	cnn_channels = parse_positive_int_tuple(args.cnn_channels, "cnn-channels")
+	if args.cnn_kernel_size <= 0:
+		raise ValueError("cnn-kernel-size must be > 0")
+	if args.cnn_stride <= 0:
+		raise ValueError("cnn-stride must be > 0")
+	if args.log_every <= 0:
+		raise ValueError("log-every must be > 0")
 	run_log_path = resolve_run_log_path(args.run_log_path, args.artifact_path)
+	live_log_path = resolve_live_log_path(str(run_log_path))
 
 	run_config = {
 		"config": args.config,
+		"model_type": args.model_type,
 		"dataset_dir": args.dataset_dir,
 		"label_column": args.label_column,
 		"label_mode": args.label_mode,
@@ -507,6 +613,9 @@ def main() -> None:
 		"drop_columns": drop_columns,
 		"use_class_weights": not args.no_class_weights,
 		"hidden_layer_sizes": list(hidden_layer_sizes),
+		"cnn_channels": list(cnn_channels),
+		"cnn_kernel_size": args.cnn_kernel_size,
+		"cnn_stride": args.cnn_stride,
 		"dropout": args.dropout,
 		"max_iter": args.max_iter,
 		"batch_size": args.batch_size,
@@ -520,15 +629,19 @@ def main() -> None:
 		"min_learning_rate": args.min_learning_rate,
 		"label_smoothing": args.label_smoothing,
 		"grad_clip_norm": args.grad_clip_norm,
+		"quiet": args.quiet,
+		"log_every": args.log_every,
 		"class_weight_power": args.class_weight_power,
 		"class_weight_clip_min": args.class_weight_clip_min,
 		"class_weight_clip_max": args.class_weight_clip_max,
 		"use_batch_norm": not args.no_batch_norm,
 		"artifact_path": args.artifact_path,
 		"run_log_path": str(run_log_path),
+		"live_log_path": str(live_log_path),
 	}
 
 	metrics = train_and_evaluate(
+		model_type=args.model_type,
 		dataset_dir=args.dataset_dir,
 		label_column=args.label_column,
 		label_mode=args.label_mode,
@@ -552,11 +665,17 @@ def main() -> None:
 		label_smoothing=args.label_smoothing,
 		grad_clip_norm=args.grad_clip_norm,
 		use_batch_norm=not args.no_batch_norm,
+		verbose=not args.quiet,
+		log_every=args.log_every,
+		cnn_channels=cnn_channels,
+		cnn_kernel_size=args.cnn_kernel_size,
+		cnn_stride=args.cnn_stride,
 		class_weight_power=args.class_weight_power,
 		class_weight_clip_min=args.class_weight_clip_min,
 		class_weight_clip_max=args.class_weight_clip_max,
 		artifact_path=args.artifact_path,
 		run_log_path=str(run_log_path),
+		live_log_path=str(live_log_path),
 		run_config=run_config,
 	)
 
@@ -567,6 +686,7 @@ def main() -> None:
 		else:
 			print(f"{key}: {value}")
 	print(f"Artifact saved to: {Path(args.artifact_path).resolve()}")
+	print(f"Live log saved to: {live_log_path.resolve()}")
 	print(f"Run log saved to: {run_log_path.resolve()}")
 
 

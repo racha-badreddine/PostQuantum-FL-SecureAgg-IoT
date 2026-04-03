@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .model import TorchMLPClassifier, load_artifact
+from .model import load_artifact, load_torch_classifier_from_artifact
 from .preprocess import prepare_inference_features
 
 
@@ -13,7 +13,7 @@ def predict_from_csv(artifact_path: str, input_csv: str, output_csv: str | None 
     artifact = load_artifact(artifact_path)
     model = artifact.get("model")
     if model is None and "torch_training" in artifact:
-        model = TorchMLPClassifier.from_artifact(artifact["torch_training"])
+        model = load_torch_classifier_from_artifact(artifact["torch_training"])
     if model is None:
         raise ValueError("Artifact does not contain a valid model payload")
 
