@@ -8,6 +8,7 @@ Centralized baseline pipeline for CICIoT2023 that is ready to evolve into federa
 - src/dataset.py: file listing and reproducible sampling across all CSV files.
 - src/preprocess.py: label mapping, NaN/inf handling, column dropping, encoding, normalization.
 - src/model.py: pure PyTorch MLP + 1D CNN (tabular) with explicit train/eval loops and artifact save/load.
+- src/models/lstm.py: LSTM network definition for tabular flows as sequence length 1.
 - src/train.py: end-to-end centralized training and evaluation.
 - src/predict.py: inference from saved artifact.
 
@@ -15,6 +16,7 @@ Centralized baseline pipeline for CICIoT2023 that is ready to evolve into federa
 
 - Simple and stable: pure PyTorch MLP baseline.
 - Strong tabular deep baseline: 1D CNN with Conv backbone + dense head for local feature interactions.
+- Research-style sequence baseline: 2-layer LSTM on reshaped tabular input `(batch, 1, num_features)`.
 - Flower-ready: model state dict and config are saved in the artifact.
 - Reproducible: deterministic sampling and split with `--random-state`.
 - FL-compatible: same clean tabular preprocessing can be reused in client-side training later.
@@ -97,6 +99,16 @@ Quick rerun commands:
 python -m src.train --config ./configs/train_config_cnn_tuned_v2_softweights.json --log-every 1
 
 python -m src.train --config ./configs/train_config_cnn_tuned_v2_noweights.json --log-every 1
+
+LSTM run command:
+
+python -m src.train --config ./configs/train_config_lstm_v1.json --log-every 1
+
+LSTM input handling note:
+
+- Preprocessing stays the same (sampling, cleaning, split, scaling).
+- Immediately before model forward, each tabular sample is reshaped from `(num_features,)` to `(1, num_features)`.
+- Effective tensor shape in training is `(batch_size, 1, num_features)`.
 
 Training output includes:
 

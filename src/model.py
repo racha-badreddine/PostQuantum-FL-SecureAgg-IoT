@@ -11,6 +11,8 @@ from sklearn.model_selection import train_test_split
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from .models import LSTMTabularNet
+
 
 class MLPNet(nn.Module):
 	def __init__(
@@ -593,6 +595,149 @@ class TorchCNNClassifier(TorchMLPClassifier):
 		return model
 
 
+class TorchLSTMClassifier(TorchMLPClassifier):
+	def __init__(
+		self,
+		input_dim: int,
+		num_classes: int,
+		dropout: float = 0.2,
+		learning_rate: float = 1e-3,
+		batch_size: int = 128,
+		epochs: int = 25,
+		weight_decay: float = 1e-4,
+		optimizer_name: str = "adam",
+		scheduler_name: str = "none",
+		scheduler_t_max: int | None = None,
+		scheduler_patience: int = 3,
+		scheduler_factor: float = 0.5,
+		min_learning_rate: float = 1e-6,
+		label_smoothing: float = 0.0,
+		grad_clip_norm: float = 0.0,
+		patience: int = 5,
+		validation_split: float = 0.1,
+		random_state: int = 42,
+		device: str | None = None,
+		verbose: bool = True,
+		log_every: int = 1,
+	):
+		super().__init__(
+			input_dim=input_dim,
+			num_classes=num_classes,
+			hidden_dims=(64,),
+			dropout=dropout,
+			learning_rate=learning_rate,
+			batch_size=batch_size,
+			epochs=epochs,
+			weight_decay=weight_decay,
+			optimizer_name=optimizer_name,
+			scheduler_name=scheduler_name,
+			scheduler_t_max=scheduler_t_max,
+			scheduler_patience=scheduler_patience,
+			scheduler_factor=scheduler_factor,
+			min_learning_rate=min_learning_rate,
+			label_smoothing=label_smoothing,
+			grad_clip_norm=grad_clip_norm,
+			use_batch_norm=False,
+			patience=patience,
+			validation_split=validation_split,
+			random_state=random_state,
+			device=device,
+			verbose=verbose,
+			log_every=log_every,
+		)
+
+	def _build_model(self) -> nn.Module:
+		return LSTMTabularNet(input_dim=self.input_dim, num_classes=self.num_classes, dropout=self.dropout)
+
+	def _build_loader(self, x: np.ndarray, y: np.ndarray, shuffle: bool) -> DataLoader:
+		x_np = np.asarray(x, dtype=np.float32).reshape(len(x), 1, self.input_dim)
+		y_np = np.asarray(y)
+		x_t = torch.tensor(x_np, dtype=torch.float32)
+		y_t = torch.tensor(y_np, dtype=torch.long)
+		dataset = TensorDataset(x_t, y_t)
+		generator = torch.Generator()
+		generator.manual_seed(self.random_state + (1 if shuffle else 2))
+		return DataLoader(dataset, batch_size=self.batch_size, shuffle=shuffle, generator=generator)
+
+	def predict(self, x: np.ndarray) -> np.ndarray:
+		if not self.is_fitted:
+			raise RuntimeError("Model must be fitted before predict")
+
+		self.model.eval()
+		x_np = np.asarray(x, dtype=np.float32).reshape(len(x), 1, self.input_dim)
+		x_t = torch.tensor(x_np, dtype=torch.float32)
+		loader = DataLoader(TensorDataset(x_t), batch_size=self.batch_size, shuffle=False)
+		preds: list[np.ndarray] = []
+		with torch.no_grad():
+			for (xb,) in loader:
+				xb = xb.to(self.device)
+				logits = self.model(xb)
+				pred = torch.argmax(logits, dim=1).cpu().numpy()
+				preds.append(pred)
+		return np.concatenate(preds, axis=0)
+
+	def predict_proba(self, x: np.ndarray) -> np.ndarray:
+		if not self.is_fitted:
+			raise RuntimeError("Model must be fitted before predict_proba")
+
+		self.model.eval()
+		x_np = np.asarray(x, dtype=np.float32).reshape(len(x), 1, self.input_dim)
+		x_t = torch.tensor(x_np, dtype=torch.float32)
+		loader = DataLoader(TensorDataset(x_t), batch_size=self.batch_size, shuffle=False)
+		probs: list[np.ndarray] = []
+		with torch.no_grad():
+			for (xb,) in loader:
+				xb = xb.to(self.device)
+				logits = self.model(xb)
+				batch_probs = torch.softmax(logits, dim=1).cpu().numpy()
+				probs.append(batch_probs)
+		return np.concatenate(probs, axis=0)
+
+	def to_artifact(self) -> dict[str, Any]:
+		payload = super().to_artifact()
+		payload["model_type"] = "lstm"
+		payload["model_config"]["lstm_units_1"] = 64
+		payload["model_config"]["lstm_units_2"] = 32
+		payload["model_config"]["dense_units"] = 64
+		payload["model_config"]["sequence_length"] = 1
+		return payload
+
+	@classmethod
+	def from_artifact(cls, payload: dict[str, Any], device: str | None = None) -> "TorchLSTMClassifier":
+		config = payload["model_config"]
+		model = cls(
+			input_dim=int(config["input_dim"]),
+			num_classes=int(config["num_classes"]),
+			dropout=float(config["dropout"]),
+			learning_rate=float(config["learning_rate"]),
+			batch_size=int(config["batch_size"]),
+			epochs=int(config["epochs"]),
+			weight_decay=float(config["weight_decay"]),
+			optimizer_name=str(config.get("optimizer_name", "adam")),
+			scheduler_name=str(config.get("scheduler_name", "none")),
+			scheduler_t_max=config.get("scheduler_t_max"),
+			scheduler_patience=int(config.get("scheduler_patience", 3)),
+			scheduler_factor=float(config.get("scheduler_factor", 0.5)),
+			min_learning_rate=float(config.get("min_learning_rate", 1e-6)),
+			label_smoothing=float(config.get("label_smoothing", 0.0)),
+			grad_clip_norm=float(config.get("grad_clip_norm", 0.0)),
+			patience=int(config["patience"]),
+			validation_split=float(config["validation_split"]),
+			random_state=int(config["random_state"]),
+			device=device,
+			verbose=bool(config.get("verbose", True)),
+			log_every=int(config.get("log_every", 1)),
+		)
+		state_dict = payload["model_state_dict"]
+		model.model.load_state_dict(state_dict)
+		model.model.to(model.device)
+		model.history = payload.get("training_history", model.history)
+		model.best_epoch = int(payload.get("best_epoch", -1))
+		model.best_val_loss = float(payload.get("best_val_loss", float("inf")))
+		model.is_fitted = True
+		return model
+
+
 def build_mlp_model(
 	input_dim: int,
 	num_classes: int,
@@ -692,10 +837,54 @@ def build_cnn_model(
 	)
 
 
-def load_torch_classifier_from_artifact(payload: dict[str, Any], device: str | None = None) -> TorchMLPClassifier | TorchCNNClassifier:
+def build_lstm_model(
+	input_dim: int,
+	num_classes: int,
+	random_state: int = 42,
+	dropout: float = 0.2,
+	max_iter: int = 60,
+	batch_size: int = 128,
+	learning_rate_init: float = 1e-3,
+	weight_decay: float = 1e-4,
+	optimizer_name: str = "adam",
+	scheduler_name: str = "none",
+	scheduler_t_max: int | None = None,
+	scheduler_patience: int = 3,
+	scheduler_factor: float = 0.5,
+	min_learning_rate: float = 1e-6,
+	label_smoothing: float = 0.0,
+	grad_clip_norm: float = 0.0,
+	verbose: bool = True,
+	log_every: int = 1,
+) -> TorchLSTMClassifier:
+	return TorchLSTMClassifier(
+		input_dim=input_dim,
+		num_classes=num_classes,
+		dropout=dropout,
+		learning_rate=learning_rate_init,
+		batch_size=batch_size,
+		epochs=max_iter,
+		weight_decay=weight_decay,
+		optimizer_name=optimizer_name,
+		scheduler_name=scheduler_name,
+		scheduler_t_max=scheduler_t_max,
+		scheduler_patience=scheduler_patience,
+		scheduler_factor=scheduler_factor,
+		min_learning_rate=min_learning_rate,
+		label_smoothing=label_smoothing,
+		grad_clip_norm=grad_clip_norm,
+		random_state=random_state,
+		verbose=verbose,
+		log_every=log_every,
+	)
+
+
+def load_torch_classifier_from_artifact(payload: dict[str, Any], device: str | None = None) -> TorchMLPClassifier | TorchCNNClassifier | TorchLSTMClassifier:
 	model_type = str(payload.get("model_type", "mlp")).lower()
 	if model_type == "cnn":
 		return TorchCNNClassifier.from_artifact(payload, device=device)
+	if model_type == "lstm":
+		return TorchLSTMClassifier.from_artifact(payload, device=device)
 	return TorchMLPClassifier.from_artifact(payload, device=device)
 
 

@@ -24,7 +24,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.utils.class_weight import compute_class_weight
 
 from .dataset import list_csv_files, sample_rows_from_files
-from .model import build_cnn_model, build_mlp_model, save_artifact
+from .model import build_cnn_model, build_lstm_model, build_mlp_model, save_artifact
 from .preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
 
 
@@ -139,6 +139,27 @@ def train_and_evaluate(
 			verbose=verbose,
 			log_every=log_every,
 		)
+	elif model_type == "lstm":
+		model = build_lstm_model(
+			input_dim=x_train_scaled.shape[1],
+			num_classes=len(label_encoder.classes_),
+			random_state=random_state,
+			dropout=dropout,
+			max_iter=max_iter,
+			batch_size=batch_size,
+			learning_rate_init=learning_rate_init,
+			weight_decay=weight_decay,
+			optimizer_name=optimizer_name,
+			scheduler_name=scheduler_name,
+			scheduler_t_max=scheduler_t_max,
+			scheduler_patience=scheduler_patience,
+			scheduler_factor=scheduler_factor,
+			min_learning_rate=min_learning_rate,
+			label_smoothing=label_smoothing,
+			grad_clip_norm=grad_clip_norm,
+			verbose=verbose,
+			log_every=log_every,
+		)
 	else:
 		model = build_mlp_model(
 			input_dim=x_train_scaled.shape[1],
@@ -186,6 +207,18 @@ def train_and_evaluate(
 			handle.write(line + "\n")
 
 	fit_summary = model.fit(x_train_scaled, y_train_enc, class_weights=class_weights, live_log_fn=append_live_log)
+	history = fit_summary.get("history", {})
+	train_acc_hist = history.get("train_accuracy", [])
+	val_acc_hist = history.get("val_accuracy", [])
+	overfit_gap_last_epoch = None
+	overfitting_warning = None
+	if train_acc_hist and val_acc_hist:
+		overfit_gap_last_epoch = float(train_acc_hist[-1] - val_acc_hist[-1])
+		if overfit_gap_last_epoch > 0.10:
+			overfitting_warning = (
+				f"Potential overfitting detected: train/val accuracy gap={overfit_gap_last_epoch:.4f}"
+			)
+			append_live_log(f"[warn] {overfitting_warning}")
 	test_eval = model.evaluate(x_test_scaled, y_test_enc, class_weights=class_weights)
 	y_pred_enc = model.predict(x_test_scaled)
 	y_proba = model.predict_proba(x_test_scaled)
@@ -236,6 +269,9 @@ def train_and_evaluate(
 		"num_classes": float(len(label_encoder.classes_)),
 		"model_backend": "torch",
 		"model_type": model_type,
+		"lstm_input_shape": [int(len(x_train_scaled)), 1, int(x_train_scaled.shape[1])] if model_type == "lstm" else None,
+		"overfit_gap_last_epoch": overfit_gap_last_epoch,
+		"overfitting_warning": overfitting_warning,
 		"use_class_weights": use_class_weights,
 		"class_weight_power": class_weight_power,
 		"class_weight_clip_min": class_weight_clip_min,
@@ -266,6 +302,8 @@ def train_and_evaluate(
 	print(f"Hidden layers: {hidden_layer_sizes}")
 	if model_type == "cnn":
 		print(f"CNN channels: {cnn_channels} | kernel_size: {cnn_kernel_size} | stride: {cnn_stride}")
+	if model_type == "lstm":
+		print(f"LSTM input shape example: (batch_size, 1, {x_train_scaled.shape[1]})")
 	print(f"Optimizer: {optimizer_name} | Scheduler: {scheduler_name}")
 	if class_weights is not None:
 		print(
@@ -275,6 +313,8 @@ def train_and_evaluate(
 		)
 	print(f"Best validation epoch: {int(fit_summary['best_epoch'])}")
 	print(f"Best validation loss: {float(fit_summary['best_val_loss']):.6f}")
+	if overfitting_warning is not None:
+		print(overfitting_warning)
 	print(f"Accuracy: {metrics['accuracy']:.6f} | Macro F1: {metrics['f1_macro']:.6f} | Top-2 Acc: {metrics['top2_accuracy']:.6f}")
 
 	write_run_log(
@@ -377,10 +417,10 @@ def parse_args() -> argparse.Namespace:
 	config_values = load_training_config(pre_args.config)
 
 	parser = argparse.ArgumentParser(
-		description="Train centralized CICIoT baseline with MLP or CNN",
+		description="Train centralized CICIoT baseline with MLP, CNN, or LSTM",
 		parents=[pre_parser],
 	)
-	parser.add_argument("--model-type", choices=["mlp", "cnn"], default="mlp")
+	parser.add_argument("--model-type", choices=["mlp", "cnn", "lstm"], default="mlp")
 	parser.add_argument("--dataset-dir", default="./data/MERGED_CSV", help="Path to directory of CSV files")
 	parser.add_argument("--label-column", default="Label", help="Target column name")
 	parser.add_argument("--label-mode", type=int, choices=[34, 8, 2], default=8)
@@ -598,6 +638,7 @@ def main() -> None:
 		raise ValueError("cnn-stride must be > 0")
 	if args.log_every <= 0:
 		raise ValueError("log-every must be > 0")
+
 	run_log_path = resolve_run_log_path(args.run_log_path, args.artifact_path)
 	live_log_path = resolve_live_log_path(str(run_log_path))
 
