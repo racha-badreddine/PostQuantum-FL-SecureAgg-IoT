@@ -104,6 +104,31 @@ LSTM run command:
 
 python -m src.train --config ./configs/train_config_lstm_v1.json --log-every 1
 
+## Federated Learning (Flower Workflow)
+
+The FL workflow is now structured under `./FL` and uses Flower (`flwr`) with FedAvg.
+
+Run:
+
+python -m FL.flower_workflow --config ./FL/fl_config_flower_initial.json
+
+Current behavior:
+
+- keeps the same centralized preprocessing pipeline,
+- partitions train data across clients (`partition=device_group`),
+- runs client-local training for `local_epochs`,
+- uses Flower FedAvg server-side aggregation,
+- evaluates global model centrally each round on the shared test split.
+
+Outputs:
+
+- federated artifact: `./artifacts/fl_flower_lstm_fedavg_initial.joblib`
+- federated JSON run log: `./artifacts/logs/fl_flower_lstm_fedavg_initial_log.json`
+
+Starter config (based on your setup):
+
+- `./FL/fl_config_flower_initial.json`
+
 LSTM input handling note:
 
 - Preprocessing stays the same (sampling, cleaning, split, scaling).
