@@ -8,7 +8,7 @@ import torch
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.utils.class_weight import compute_class_weight
 
-from src.model import TorchCNNClassifier, TorchLSTMClassifier, TorchMLPClassifier
+from FL.utils.model import TorchCNNClassifier, TorchLSTMClassifier, TorchMLPClassifier
 
 
 def build_model(model_type: str, model_cfg: dict[str, Any], input_dim: int, num_classes: int):

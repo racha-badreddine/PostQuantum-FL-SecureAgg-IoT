@@ -12,9 +12,9 @@ import torch
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 
-from src.dataset import list_csv_files, sample_rows_from_files
-from src.model import save_artifact
-from src.preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
+from FL.utils.dataset import list_csv_files, sample_rows_from_files
+from FL.utils.model import save_artifact
+from FL.utils.preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
 from FL import flower_runtime as rt
 
 
@@ -42,7 +42,7 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"dataset_dir": "./data/MERGED_CSV",
 		"label_column": "Label",
 		"label_mode": 8,
-		"sample_size": 300000,
+		"sample_size": 500000,
 		"test_size": 0.2,
 		"random_state": 42,
 		"drop_columns": [],

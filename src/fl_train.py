@@ -13,9 +13,9 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
 from sklearn.model_selection import train_test_split
 from sklearn.utils.class_weight import compute_class_weight
 
-from .dataset import list_csv_files, sample_rows_from_files
-from .model import build_cnn_model, build_lstm_model, build_mlp_model, save_artifact
-from .preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
+from ..FL.utils.dataset import list_csv_files, sample_rows_from_files
+from ..FL.utils.model import build_cnn_model, build_lstm_model, build_mlp_model, save_artifact
+from ..FL.utils.preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
 
 
 @dataclass

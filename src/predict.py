@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from .model import load_artifact, load_torch_classifier_from_artifact
-from .preprocess import prepare_inference_features
+from ..FL.utils.model import load_artifact, load_torch_classifier_from_artifact
+from ..FL.utils.preprocess import prepare_inference_features
 
 
 def predict_from_csv(artifact_path: str, input_csv: str, output_csv: str | None = None) -> pd.DataFrame:

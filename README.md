@@ -129,6 +129,32 @@ Starter config (based on your setup):
 
 - `./FL/fl_config_flower_initial.json`
 
+## Federated Learning (Flower ServerApp/ClientApp)
+
+New app-style layout is available under `./FL/flower_app` with clear extension points:
+
+- `server_app.py`: Flower `ServerApp` and strategy wiring.
+- `client_app.py`: Flower `ClientApp` and client construction.
+- `strategy_hooks.py`: hook interface for masked/PQ aggregation injection.
+- `shared.py`: shared config/data prep/evaluation and artifact persistence.
+- `app_config_initial.json`: current GPU-ready baseline config.
+
+Run the app-style simulation (non-deprecated API):
+
+python -m FL.flower_app.run_app --config ./FL/flower_app/app_config_initial.json
+
+To avoid the Flower Python API deprecation warning entirely, use CLI mode:
+
+python -m FL.flower_app.run_app --mode cli --config ./FL/flower_app/app_config_initial.json
+
+On Windows, if local SuperLink fails in CLI mode, `run_app.py` now auto-falls back to in-process simulation mode.
+
+Direct CLI equivalent:
+
+flwr run FL/flower_app --run-config "config_path='./FL/flower_app/app_config_initial.json'" --stream
+
+Optional: app manifest for `flwr run` is included at `./FL/flower_app/pyproject.toml`.
+
 LSTM input handling note:
 
 - Preprocessing stays the same (sampling, cleaning, split, scaling).

@@ -11,7 +11,7 @@ from sklearn.model_selection import train_test_split
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from .models import LSTMTabularNet
+from ...src.models import LSTMTabularNet
 
 
 class MLPNet(nn.Module):

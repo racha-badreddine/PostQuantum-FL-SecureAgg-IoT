@@ -1,6 +1,6 @@
-from .dataset import DatasetSplit, list_csv_files, sample_rows_from_files, split_train_test
-from .model import TorchMLPClassifier, build_mlp_model, load_artifact, save_artifact
-from .preprocess import (
+from ..FL.utils.dataset import DatasetSplit, list_csv_files, sample_rows_from_files, split_train_test
+from ..FL.utils.model import TorchMLPClassifier, build_mlp_model, load_artifact, save_artifact
+from ..FL.utils.preprocess import (
 	FEATURE_COLUMNS,
 	encode_labels,
 	fit_transform_features,
