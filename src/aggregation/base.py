@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -11,16 +11,14 @@ class AggregationContext:
     """Metadata passed to the aggregator for each FL round.
 
     Attributes:
-        server_round:   Current federation round number (1-indexed).
-        client_weights: Number of training samples each client used.
-                        Index i corresponds to updates[i] in aggregate().
-        client_ids:     Optional client identifiers (e.g. node IDs),
-                        useful for audit logging or selective aggregation.
+        server_round:   Current federation round (1-indexed).
+        client_weights: Training sample counts; index i matches updates[i].
+        client_ids:     Resolved partition IDs for each client.
     """
 
     server_round: int
     client_weights: list[int]
-    client_ids: list[str] | None = None
+    client_ids: list[int] = field(default_factory=list)
 
     @property
     def total_samples(self) -> int:
@@ -34,23 +32,27 @@ class AggregationContext:
 class Aggregator(ABC):
     """Abstract interface for FL model-update aggregation.
 
-    This is the **single integration point** for swapping the aggregation
-    backend.  The current default is FedAvgAggregator (plain weighted mean).
-    The planned replacement is PQCSecureAggregator (C-based post-quantum
-    masking protocol — see pqc/ and src/aggregation/pqc_stub.py).
+    Subclass contract
+    ─────────────────
+    Required:  ``aggregate()``
+    Optional:  ``get_fit_config()``, ``process_fit_result()``
 
-    Minimal subclass contract
-    ─────────────────────────
-    Implement ``aggregate()``.  Everything else in the FL pipeline
-    (client selection, training, evaluation, artifact saving) is unchanged.
+    The two optional hooks allow an algorithm to exchange per-round,
+    per-client data with clients without touching any other FL plumbing:
 
-    Example swap (server_app.py)::
+    * ``get_fit_config(client_id, server_round)``  — server → client config
+      injected into each ``FitIns`` before clients train.
 
-        # Before
-        AGGREGATOR: Aggregator = FedAvgAggregator()
+    * ``process_fit_result(client_id, metrics)``   — client → server data
+      extracted from each ``FitRes`` before ``aggregate()`` is called.
 
-        # After — one line to switch to post-quantum aggregation
-        AGGREGATOR: Aggregator = PQCSecureAggregator()
+    Swap guide (server_app.py)::
+
+        AGGREGATOR: Aggregator = FedAvgAggregator()      # baseline
+        AGGREGATOR: Aggregator = FedMedianAggregator()   # robust
+        AGGREGATOR: Aggregator = FedProxAggregator(mu=0.01)
+        AGGREGATOR: Aggregator = ScaffoldAggregator(...)
+        AGGREGATOR: Aggregator = PQCSecureAggregator()   # future
     """
 
     @abstractmethod
@@ -59,15 +61,33 @@ class Aggregator(ABC):
         updates: list[list[np.ndarray]],
         context: AggregationContext,
     ) -> list[np.ndarray]:
-        """Aggregate per-client model updates into a single global update.
+        """Aggregate per-client model updates into one global update.
 
         Args:
-            updates: Per-client parameter lists.  ``updates[i]`` is a list
-                     of numpy arrays (one array per model layer / tensor),
+            updates: ``updates[i]`` is a list of numpy arrays (one per layer)
                      matching ``context.client_weights[i]``.
-            context: Round metadata — sample counts, round number, etc.
+            context: Round metadata — sample counts, round number, client IDs.
 
         Returns:
-            Aggregated model parameters as a list of numpy arrays with the
-            same shape/dtype structure as a single client's update.
+            Aggregated parameters as a list of numpy arrays with the same
+            shape/dtype structure as a single client's update.
+        """
+
+    # ── Optional per-round client-communication hooks ─────────────────────
+
+    def get_fit_config(self, _client_id: int, _server_round: int) -> dict:
+        """Return extra key-value pairs to include in this client's FitIns.
+
+        Flower ``Config`` values must be ``bool | bytes | float | int | str``.
+        Use ``bytes`` (e.g. via ``_serialization.encode_arrays``) for numpy
+        arrays (SCAFFOLD control variates, etc.).
+        """
+        return {}
+
+    def process_fit_result(self, _client_id: int, _metrics: dict) -> None:
+        """Process per-client data returned in FitRes metrics.
+
+        Called once per client, for each round, *before* ``aggregate()``.
+        Implementations should extract and store whatever they need (e.g.
+        SCAFFOLD delta_c) from the ``metrics`` dict.
         """

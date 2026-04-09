@@ -221,7 +221,22 @@ class TorchMLPClassifier:
 		loader: DataLoader,
 		criterion: nn.Module,
 		optimizer: torch.optim.Optimizer | None = None,
+		global_params: list[torch.Tensor] | None = None,
+		fedprox_mu: float = 0.0,
+		scaffold_correction: list[torch.Tensor] | None = None,
 	) -> tuple[float, float]:
+		"""Run one training or evaluation epoch.
+
+		Args:
+			loader:               Batch iterator.
+			criterion:            Loss function.
+			optimizer:            If None, evaluation mode (no gradients).
+			global_params:        FedProx — frozen global model parameters.
+			fedprox_mu:           FedProx — proximal term coefficient (μ).
+			scaffold_correction:  SCAFFOLD — per-parameter gradient correction
+			                      tensors (c_global − c_i), applied after the
+			                      backward pass.
+		"""
 		training = optimizer is not None
 		if training:
 			self.model.train()
@@ -242,8 +257,25 @@ class TorchMLPClassifier:
 			with torch.set_grad_enabled(training):
 				logits = self.model(xb)
 				loss = criterion(logits, yb)
+
 				if training:
+					# FedProx: add (μ/2) · ‖w − w_global‖²
+					if fedprox_mu > 0.0 and global_params is not None:
+						prox = sum(
+							((p - g) ** 2).sum()
+							for p, g in zip(self.model.parameters(), global_params)
+						)
+						loss = loss + (fedprox_mu / 2.0) * prox
+
 					loss.backward()
+
+					# SCAFFOLD: subtract correction from gradients (c_i − c_global)
+					# Stored as (c_global − c_i), so we *add* it here.
+					if scaffold_correction is not None:
+						for p, corr in zip(self.model.parameters(), scaffold_correction):
+							if p.grad is not None:
+								p.grad.data.add_(corr)
+
 					if self.grad_clip_norm > 0:
 						torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=self.grad_clip_norm)
 					optimizer.step()
@@ -270,7 +302,19 @@ class TorchMLPClassifier:
 		y: np.ndarray,
 		class_weights: np.ndarray | None = None,
 		live_log_fn: Callable[[str], None] | None = None,
+		fedprox_mu: float = 0.0,
+		scaffold_correction: list[np.ndarray] | None = None,
 	) -> dict[str, Any]:
+		"""Train the model for ``self.epochs`` local epochs.
+
+		Args:
+			x, y:                Training features and integer labels.
+			class_weights:       Optional per-class loss weights.
+			live_log_fn:         Optional streaming log callback.
+			fedprox_mu:          FedProx proximal coefficient (0 = disabled).
+			scaffold_correction: SCAFFOLD (c_global − c_i) per-parameter
+			                     correction arrays; None = disabled.
+		"""
 		torch.manual_seed(self.random_state)
 		np.random.seed(self.random_state)
 		self.best_epoch = -1
@@ -300,6 +344,19 @@ class TorchMLPClassifier:
 		optimizer = self._build_optimizer()
 		scheduler = self._build_scheduler(optimizer)
 
+		# FedProx: freeze a copy of the global model parameters
+		global_params: list[torch.Tensor] | None = None
+		if fedprox_mu > 0.0:
+			global_params = [p.detach().clone() for p in self.model.parameters()]
+
+		# SCAFFOLD: move correction tensors to device
+		scaffold_corr_tensors: list[torch.Tensor] | None = None
+		if scaffold_correction is not None:
+			scaffold_corr_tensors = [
+				torch.tensor(c, dtype=torch.float32, device=self.device)
+				for c in scaffold_correction
+			]
+
 		best_state = None
 		patience_left = self.patience
 		self.history = {
@@ -311,7 +368,11 @@ class TorchMLPClassifier:
 		}
 
 		for epoch in range(self.epochs):
-			train_loss, train_acc = self._run_epoch(train_loader, criterion, optimizer=optimizer)
+			train_loss, train_acc = self._run_epoch(
+				train_loader, criterion, optimizer=optimizer,
+				global_params=global_params, fedprox_mu=fedprox_mu,
+				scaffold_correction=scaffold_corr_tensors,
+			)
 			val_loss, val_acc = self._run_epoch(val_loader, criterion, optimizer=None)
 
 			self.history["train_loss"].append(train_loss)
@@ -354,11 +415,24 @@ class TorchMLPClassifier:
 		)
 
 		self.is_fitted = True
-		return {
+		result: dict[str, Any] = {
 			"best_epoch": float(self.best_epoch),
 			"best_val_loss": float(self.best_val_loss),
 			"history": self.history,
 		}
+
+		# SCAFFOLD Option-II: compute delta_c_i = (w_0 - w_K) / (K * lr) - c_global + c_i
+		# Here we only know (w_0 - w_K) and c_global - c_i.  The caller (TorchFlowerClient)
+		# owns c_i and combines these parts.  We return the model delta (w_0 - w_K) so the
+		# client can compute the full delta_c_i outside.
+		if scaffold_correction is not None and global_params is not None:
+			w_delta = [
+				(g - p.detach().cpu()).numpy()
+				for g, p in zip(global_params, self.model.parameters())
+			]
+			result["scaffold_w_delta"] = w_delta
+
+		return result
 
 	def evaluate(self, x: np.ndarray, y: np.ndarray, class_weights: np.ndarray | None = None) -> dict[str, float]:
 		if not self.is_fitted:

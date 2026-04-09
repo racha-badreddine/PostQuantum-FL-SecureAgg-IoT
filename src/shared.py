@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
+from sklearn.metrics import (
+    accuracy_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+)
 from sklearn.model_selection import train_test_split
 
 # Ensure project root is importable when running via `flwr run`.
@@ -41,6 +49,8 @@ class PreparedState:
 	feature_columns: list[str]
 	prep_stats: dict[str, Any]
 	centralized_history: list[dict[str, Any]]
+	fit_history: list[dict[str, Any]] = field(default_factory=list)
+	training_start_time: float = field(default_factory=time.time)
 
 
 class LatestModelStore:
@@ -126,7 +136,9 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"scheduler_factor": 0.5,
 		"min_learning_rate": 1e-6,
 		"label_smoothing": 0.0,
-		"aggregation": "fedavg",
+		"aggregation": "fedavg",      # fedavg | fedmedian | fedprox | scaffold
+		"fedprox_mu": 0.01,           # FedProx: proximal term coefficient
+		"scaffold_server_lr": 1.0,    # SCAFFOLD: server-side learning rate for control update
 		"partition": "device_group",
 		"no_class_weights": False,
 		"class_weight_power": 0.5,
@@ -152,8 +164,9 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 	}
 
 	cfg = {**defaults, **loaded}
-	if cfg["aggregation"] != "fedavg":
-		raise ValueError("Only aggregation='fedavg' is currently implemented")
+	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold"}
+	if cfg["aggregation"] not in _valid_aggregations:
+		raise ValueError(f"aggregation must be one of: {', '.join(sorted(_valid_aggregations))}")
 	if int(cfg["num_rounds"]) <= 0:
 		raise ValueError("num_rounds must be > 0")
 	if int(cfg["num_clients"]) <= 1:
@@ -274,23 +287,45 @@ def evaluate_global_model(
 	rt.set_model_parameters(model, parameters)
 	eval_result = model.evaluate(state.x_test, state.y_test)
 	pred = model.predict(state.x_test)
+	labels = list(range(state.num_classes))
+	cm = confusion_matrix(state.y_test, pred, labels=labels).tolist()
 	metrics = {
 		"accuracy": float(accuracy_score(state.y_test, pred)),
 		"balanced_accuracy": float(balanced_accuracy_score(state.y_test, pred)),
 		"f1_macro": float(f1_score(state.y_test, pred, average="macro", zero_division=0)),
+		"precision_macro": float(precision_score(state.y_test, pred, average="macro", zero_division=0)),
+		"recall_macro": float(recall_score(state.y_test, pred, average="macro", zero_division=0)),
 	}
+
+	# Convergence: first round within 1% of best accuracy seen so far
+	best_so_far = max((h["accuracy"] for h in state.centralized_history), default=0.0)
+	convergence_round: int | None = None
+	if state.centralized_history:
+		final_acc = metrics["accuracy"]
+		threshold = 0.01 * max(final_acc, 1e-9)
+		for h in state.centralized_history:
+			if abs(h["accuracy"] - final_acc) <= threshold:
+				convergence_round = int(h["round"])
+				break
+
 	state.centralized_history.append(
 		{
 			"round": int(server_round),
 			"test_loss": float(eval_result["loss"]),
 			"test_accuracy_torch": float(eval_result["accuracy"]),
+			"confusion_matrix": cm,
+			"convergence_round": convergence_round,
 			**metrics,
 		}
 	)
+
+	improved = metrics["accuracy"] > best_so_far
 	print(
 		f"[round {server_round:03d}/{int(state.config['num_rounds']):03d}] "
 		f"acc={metrics['accuracy']:.4f} bal_acc={metrics['balanced_accuracy']:.4f} "
-		f"f1_macro={metrics['f1_macro']:.4f} loss={eval_result['loss']:.6f}",
+		f"f1={metrics['f1_macro']:.4f} prec={metrics['precision_macro']:.4f} "
+		f"rec={metrics['recall_macro']:.4f} loss={eval_result['loss']:.6f}"
+		+ (" *" if improved else ""),
 		flush=True,
 	)
 	return float(eval_result["loss"]), metrics
@@ -308,6 +343,17 @@ def persist_final_artifacts(state: PreparedState) -> None:
 	)
 	rt.set_model_parameters(final_model, LatestModelStore.latest_global_ndarrays)
 
+	total_training_time_s = time.time() - state.training_start_time
+
+	# Convergence round: earliest round within 1% of final accuracy
+	final_acc = state.centralized_history[-1]["accuracy"] if state.centralized_history else 0.0
+	threshold = 0.01 * max(final_acc, 1e-9)
+	convergence_round: int | None = None
+	for h in state.centralized_history:
+		if abs(h["accuracy"] - final_acc) <= threshold:
+			convergence_round = int(h["round"])
+			break
+
 	run_log_path = Path(str(state.config["run_log_path"]))
 	run_log_path.parent.mkdir(parents=True, exist_ok=True)
 	log_payload = {
@@ -317,7 +363,10 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"num_classes": state.num_classes,
 		"label_order": [str(c) for c in state.label_encoder.classes_],
 		"centralized_history": state.centralized_history,
+		"fit_history": state.fit_history,
 		"final_metrics": state.centralized_history[-1] if state.centralized_history else None,
+		"convergence_round": convergence_round,
+		"total_training_time_s": round(total_training_time_s, 3),
 	}
 	run_log_path.write_text(json.dumps(log_payload, indent=2), encoding="utf-8")
 
@@ -337,6 +386,8 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"torch_training": final_model.to_artifact(),
 			"fl_config": state.config,
 			"metrics": state.centralized_history[-1] if state.centralized_history else None,
+			"convergence_round": convergence_round,
+			"total_training_time_s": round(total_training_time_s, 3),
 			"run_log_path": str(run_log_path.resolve()),
 		},
 	)
