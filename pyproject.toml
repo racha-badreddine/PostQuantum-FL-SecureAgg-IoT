@@ -1,0 +1,24 @@
+[project]
+name = "pq-flower-app"
+version = "0.1.0"
+description = "Flower ServerApp/ClientApp setup for PostQuantum-FL-SecureAgg-IoT"
+requires-python = ">=3.11"
+license = "MIT"
+
+dependencies = [
+  "flwr",
+  "numpy",
+  "torch",
+  "scikit-learn",
+  "pandas"
+]
+
+[tool.flwr.app]
+publisher = "postquantum"
+
+[tool.flwr.app.components]
+serverapp = "src.server_app:app"
+clientapp = "src.client_app:app"
+
+[tool.flwr.app.config]
+config_path = "./configs/app_config_initial.json"
