@@ -10,6 +10,7 @@ def client_fn(context: Context) -> Client:
 	state = shared.get_or_prepare_state(shared.resolve_config_path_from_context(context))
 	idx = rt.resolve_client_index(context, int(state.config["num_clients"]))
 	x_client, y_client = state.partitions[idx]
+	profile = state.device_profiles[idx] if state.device_profiles else None
 	return rt.TorchFlowerClient(
 		cid=idx,
 		x_client=x_client,
@@ -17,6 +18,7 @@ def client_fn(context: Context) -> Client:
 		input_dim=state.input_dim,
 		num_classes=state.num_classes,
 		config=state.config,
+		device_profile=profile,
 	).to_client()
 
 

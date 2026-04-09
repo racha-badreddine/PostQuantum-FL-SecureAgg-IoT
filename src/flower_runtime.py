@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import flwr as fl
@@ -10,6 +11,7 @@ from sklearn.utils.class_weight import compute_class_weight
 
 from utils.model import TorchCNNClassifier, TorchLSTMClassifier, TorchMLPClassifier
 from src.aggregation._serialization import decode_arrays, encode_arrays
+from src.device_profiles import DeviceProfile
 
 
 def build_model(model_type: str, model_cfg: dict[str, Any], input_dim: int, num_classes: int):
@@ -169,15 +171,28 @@ class TorchFlowerClient(fl.client.NumPyClient):
         input_dim: int,
         num_classes: int,
         config: dict[str, Any],
+        device_profile: DeviceProfile | None = None,
     ):
         self.cid = cid
         self.x_client = x_client
         self.y_client = y_client
         self.num_classes = num_classes
         self.config = config
+        self.profile = device_profile
+        self._input_dim = input_dim
+        self._rng = np.random.default_rng(int(config.get("random_state", 42)) + cid)
+
+        # Cap batch size to what fits in device RAM (if profile present)
+        effective_cfg = dict(config)
+        if device_profile is not None and bool(config.get("device_heterogeneity", True)):
+            effective_cfg["batch_size"] = device_profile.max_batch_size(
+                input_dim=input_dim,
+                configured_batch_size=int(config["batch_size"]),
+            )
+
         self.model = build_model(
-            model_type=str(config["model_type"]),
-            model_cfg=config,
+            model_type=str(effective_cfg["model_type"]),
+            model_cfg=effective_cfg,
             input_dim=input_dim,
             num_classes=num_classes,
         )
@@ -187,7 +202,23 @@ class TorchFlowerClient(fl.client.NumPyClient):
     def get_parameters(self, _config: dict[str, Any]) -> list[np.ndarray]:
         return get_model_parameters(self.model)
 
+    def _param_bytes(self, parameters: list[np.ndarray]) -> int:
+        return sum(a.nbytes for a in parameters)
+
     def fit(self, parameters: list[np.ndarray], config: dict[str, Any]):
+        heterogeneity_on = bool(self.config.get("device_heterogeneity", True))
+
+        # ── Device dropout simulation ─────────────────────────────────────
+        if (
+            heterogeneity_on
+            and bool(self.config.get("simulate_dropout", False))
+            and self.profile is not None
+            and not self.profile.is_available(self._rng)
+        ):
+            raise RuntimeError(
+                f"[client {self.cid} | {self.profile.name}] simulated dropout: device unavailable this round"
+            )
+
         set_model_parameters(self.model, parameters)
 
         x_fit, y_fit = ensure_min_samples_per_present_class(
@@ -246,13 +277,37 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 self._scaffold_c_i = [c_i + d for c_i, d in zip(self._scaffold_c_i, delta_c_i)]
                 extra_metrics["scaffold_delta_c"] = encode_arrays(delta_c_i)
 
+        # ── Resource simulation metrics ───────────────────────────────────
+        updated_params = get_model_parameters(self.model)
+        resource_metrics: dict[str, Any] = {}
+        if heterogeneity_on and self.profile is not None:
+            param_bytes = self._param_bytes(updated_params)
+            compute_s = self.profile.simulated_compute_time(
+                num_epochs=int(self.config.get("local_epochs", 1)),
+                num_samples=len(y_fit),
+            )
+            upload_s = self.profile.simulated_upload_time(param_bytes)
+            energy_mj = self.profile.energy_consumed_mj(compute_s, upload_s)
+            # Sleep to make wall-clock timing realistic in benchmarks.
+            # Scale down by 1000× so it doesn't block the simulation loop.
+            time.sleep(min((compute_s + upload_s) / 1000.0, 0.5))
+            resource_metrics = {
+                "device_profile": float(list(["ultra_low", "low", "medium", "high", "edge_server"]).index(self.profile.name)),
+                "simulated_compute_s": round(compute_s, 4),
+                "simulated_upload_s": round(upload_s, 4),
+                "simulated_total_delay_s": round(compute_s + upload_s, 4),
+                "energy_mj": round(energy_mj, 4),
+                "effective_batch_size": float(self.model.batch_size),
+            }
+
         return (
-            get_model_parameters(self.model),
+            updated_params,
             len(y_fit),
             {
                 "client_id": float(self.cid),
                 "best_val_loss": float(fit_summary["best_val_loss"]),
                 "best_epoch": float(fit_summary["best_epoch"]),
+                **resource_metrics,
                 **extra_metrics,
             },
         )

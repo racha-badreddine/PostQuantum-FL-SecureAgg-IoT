@@ -113,6 +113,22 @@ class AggregatingFedAvg(FedAvg):
             fit_metrics = [(fit_res.num_examples, fit_res.metrics) for _, fit_res in results]
             metrics_aggregated = self.fit_metrics_aggregation_fn(fit_metrics)
 
+        # Per-client resource metrics collected from fit results
+        client_delays = [
+            float(fit_res.metrics["simulated_total_delay_s"])
+            for _, fit_res in results
+            if "simulated_total_delay_s" in fit_res.metrics
+        ]
+        client_energies = [
+            float(fit_res.metrics["energy_mj"])
+            for _, fit_res in results
+            if "energy_mj" in fit_res.metrics
+        ]
+        straggler_delay_s = max(client_delays) if client_delays else None
+        total_energy_mj = sum(client_energies) if client_energies else None
+
+        _skip = {"best_val_loss", "simulated_total_delay_s", "simulated_compute_s",
+                 "simulated_upload_s", "energy_mj", "effective_batch_size", "device_profile"}
         self._state.fit_history.append(
             {
                 "round": server_round,
@@ -120,13 +136,20 @@ class AggregatingFedAvg(FedAvg):
                 "total_examples": sum(weights),
                 "aggregation_latency_s": round(aggregation_latency_s, 6),
                 "communication_cost_bytes": comm_cost_bytes,
+                "straggler_delay_s": round(straggler_delay_s, 4) if straggler_delay_s is not None else None,
+                "total_energy_mj": round(total_energy_mj, 2) if total_energy_mj is not None else None,
                 "train_loss": metrics_aggregated.get("best_val_loss"),
-                **{k: v for k, v in metrics_aggregated.items() if k != "best_val_loss"},
+                **{k: v for k, v in metrics_aggregated.items() if k not in _skip},
             }
         )
+        extra_log = ""
+        if straggler_delay_s is not None:
+            extra_log += f" straggler={straggler_delay_s:.1f}s"
+        if total_energy_mj is not None:
+            extra_log += f" energy={total_energy_mj/1000:.1f}J"
         print(
             f"[round {server_round:03d}] agg_latency={aggregation_latency_s*1000:.1f}ms "
-            f"comm_cost={comm_cost_bytes/1024:.1f}KB",
+            f"comm_cost={comm_cost_bytes/1024:.1f}KB{extra_log}",
             flush=True,
         )
 

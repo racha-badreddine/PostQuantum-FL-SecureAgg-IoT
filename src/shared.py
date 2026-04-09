@@ -26,6 +26,7 @@ if str(_REPO_ROOT) not in sys.path:
 	sys.path.insert(0, str(_REPO_ROOT))
 
 from src import flower_runtime as rt
+from src.device_profiles import DeviceProfile, assign_profiles, profile_summary
 
 from utils.dataset import list_csv_files, sample_rows_from_files
 from utils.model import save_artifact
@@ -49,6 +50,7 @@ class PreparedState:
 	feature_columns: list[str]
 	prep_stats: dict[str, Any]
 	centralized_history: list[dict[str, Any]]
+	device_profiles: list[DeviceProfile] = field(default_factory=list)
 	fit_history: list[dict[str, Any]] = field(default_factory=list)
 	training_start_time: float = field(default_factory=time.time)
 
@@ -161,6 +163,10 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"num_cpus_per_client": 1,
 		"num_gpus_per_client": 0.25,
 		"disable_cudnn_for_lstm": True,
+		# ── Resource-constrained device simulation ───────────────────────────
+		"device_heterogeneity": True,      # enable profile-based simulation
+		"simulate_dropout": False,          # True → unavailable clients raise & are counted as failures
+		"device_distribution": None,        # null = DEFAULT_DISTRIBUTION; or list of [name, weight] pairs
 	}
 
 	cfg = {**defaults, **loaded}
@@ -248,11 +254,29 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 	)
 	x_train, x_test, scaler = fit_transform_features(x_train_df, x_test_df)
 	y_train, y_test, label_encoder = encode_labels(y_train_raw, y_test_raw)
+	num_clients = int(config["num_clients"])
 	partitions = partition_device_group(
 		x_train=x_train,
 		y_train=y_train,
-		num_clients=int(config["num_clients"]),
+		num_clients=num_clients,
 		random_state=int(config["random_state"]),
+	)
+
+	# Assign a device profile to each client (deterministic, seeded)
+	raw_dist = config.get("device_distribution")
+	dist = (
+		[(str(name), float(w)) for name, w in raw_dist]
+		if isinstance(raw_dist, list)
+		else None
+	)
+	profiles = assign_profiles(
+		num_clients=num_clients,
+		distribution=dist,
+		random_state=int(config["random_state"]),
+	)
+	print(
+		f"[device profiles] {profile_summary(profiles)}",
+		flush=True,
 	)
 
 	state = PreparedState(
@@ -267,6 +291,7 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 		feature_columns=feature_columns,
 		prep_stats=prep_stats,
 		centralized_history=[],
+		device_profiles=profiles,
 	)
 	_STATE_CACHE[cfg_path] = state
 	return state
@@ -362,6 +387,8 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"prep_stats": state.prep_stats,
 		"num_classes": state.num_classes,
 		"label_order": [str(c) for c in state.label_encoder.classes_],
+		"device_profile_assignment": [p.name for p in state.device_profiles],
+		"device_profile_summary": profile_summary(state.device_profiles),
 		"centralized_history": state.centralized_history,
 		"fit_history": state.fit_history,
 		"final_metrics": state.centralized_history[-1] if state.centralized_history else None,
