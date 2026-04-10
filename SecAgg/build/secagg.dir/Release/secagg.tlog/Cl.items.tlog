@@ -1,0 +1,10 @@
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\crypto_core.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\crypto_core.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\masks.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\masks.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\secret_sharing.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\secret_sharing.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\recovery.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\recovery.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\transport.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\transport.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\messages.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\messages.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\client_round.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\client_round.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\src\server_round.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\server_round.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\dilithium.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\dilithium.obj
+D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\kyber.c;D:\ITU\BLG478E - Network Security\PostQuantum-FL-SecureAgg-IoT\SecAgg\build\secagg.dir\Release\kyber.obj

@@ -273,33 +273,13 @@ int server_recover_aggregate(secagg_server_t *srv, float *result) {
     if (!tmp) return SECAGG_ERR_MEMORY;
 
     int rc = SECAGG_OK;
-    secagg_seed_t recovered_seeds[SECAGG_MAX_CLIENTS];
 
-    for (int di = 0; di < srv->n_dropped && rc == SECAGG_OK; di++) {
-        int d = srv->dropped_ids[di];
-        server_client_state_t *dc = &srv->clients[d];
-
-        if (dc->role != CLIENT_DROPPED) { rc = SECAGG_ERR_INVARIANT; break; }
-        if (dc->rec_share_count < SECAGG_THRESHOLD) { rc = SECAGG_ERR_THRESHOLD; break; }
-
-        rc = recovery_reconstruct(dc->rec_shares, dc->rec_share_count,
-                                  SECAGG_THRESHOLD, d, recovered_seeds);
-        if (rc != SECAGG_OK) break;
-
-        for (int si = 0; si < srv->n_survivors && rc == SECAGG_OK; si++) {
-            int s = srv->survivor_ids[si];
-
-            rc = secagg_prg(tmp, recovered_seeds[s], srv->update_len);
-            if (rc != SECAGG_OK) break;
-
-            int sign = secagg_mask_sign(s, d);
-            for (size_t k = 0; k < srv->update_len; k++)
-                result[k] -= (float)sign * tmp[k];
-        }
-        secagg_secure_zero(recovered_seeds, sizeof(recovered_seeds));
-    }
-    if (rc != SECAGG_OK) goto done;
-
+    /*
+     * Pairwise masks between survivors cancel automatically in the masked sum:
+     * masks_apply() uses active_bits = survivors-only, so survivor↔dropout
+     * pairwise masks are never added and need no removal here.
+     * Only each survivor's self-mask must be subtracted.
+     */
     for (int si = 0; si < srv->n_survivors && rc == SECAGG_OK; si++) {
         int s = srv->survivor_ids[si];
         server_client_state_t *sc = &srv->clients[s];
@@ -320,7 +300,6 @@ int server_recover_aggregate(secagg_server_t *srv, float *result) {
             result[k] -= tmp[k];
     }
 
-done:
     secagg_secure_zero(tmp, srv->update_len * sizeof(float));
     free(tmp);
     return rc;

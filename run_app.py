@@ -49,6 +49,9 @@ def run_python_simulation(cfg: dict) -> None:
 def main() -> None:
 	args = parse_args()
 	os.environ.setdefault("RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO", "0")
+	# Suppress Ray metrics/events exporter agent errors on Windows
+	os.environ.setdefault("RAY_DISABLE_CUSTOM_METRICS", "1")
+	os.environ.setdefault("RAY_event_stats", "0")
 	shared.set_default_config_path(args.config)
 	state = shared.get_or_prepare_state(args.config)
 	cfg = state.config

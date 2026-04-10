@@ -13,6 +13,7 @@ from src.aggregation import Aggregator, AggregationContext, FedAvgAggregator
 from src.aggregation.fedmedian import FedMedianAggregator
 from src.aggregation.fedprox import FedProxAggregator
 from src.aggregation.scaffold import ScaffoldAggregator
+from src.aggregation.secagg_aggregator import SecAggAggregator
 
 
 def build_aggregator(cfg: dict[str, Any]) -> Aggregator:
@@ -23,6 +24,7 @@ def build_aggregator(cfg: dict[str, Any]) -> Aggregator:
         fedmedian  — coordinate-wise median (Yin et al., 2018)
         fedprox    — FedAvg + proximal term on clients (Li et al., 2020)
         scaffold   — variance-reduced with control variates (Karimireddy et al., 2020)
+        secagg     — PQ secure aggregation: ML-KEM-768 + ML-DSA-65 + Shamir
     """
     method = str(cfg.get("aggregation", "fedavg")).lower()
     if method == "fedavg":
@@ -36,6 +38,8 @@ def build_aggregator(cfg: dict[str, Any]) -> Aggregator:
             num_clients=int(cfg["num_clients"]),
             server_lr=float(cfg.get("scaffold_server_lr", 1.0)),
         )
+    if method == "secagg":
+        return SecAggAggregator(n_clients=int(cfg["num_clients"]))
     raise ValueError(f"Unknown aggregation method: '{method}'")
 
 

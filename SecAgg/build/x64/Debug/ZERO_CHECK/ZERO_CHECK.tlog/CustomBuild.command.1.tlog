@@ -1,0 +1,10 @@
+^D:\ITU\BLG478E - NETWORK SECURITY\POSTQUANTUM-FL-SECUREAGG-IOT\SECAGG\BUILD\CMAKEFILES\7A0828EE9BA643859B44D36164481658\GENERATE.STAMP.RULE
+setlocal
+D:\programs\cmake\bin\cmake.exe "-SD:/ITU/BLG478E - Network Security/PostQuantum-FL-SecureAgg-IoT/SecAgg" "-BD:/ITU/BLG478E - Network Security/PostQuantum-FL-SecureAgg-IoT/SecAgg/build" --check-stamp-list CMakeFiles/generate.stamp.list --vs-solution-file "D:/ITU/BLG478E - Network Security/PostQuantum-FL-SecureAgg-IoT/SecAgg/build/secagg.sln"
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

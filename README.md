@@ -85,6 +85,42 @@ Important fields:
 - Device/resources: `device`, `use_gpu`, `gpu_id`, `num_cpus_per_client`, `num_gpus_per_client`
 - Outputs: `artifact_path`, `run_log_path`
 
+### Auto-scaling `sample_size` by RAM
+
+The app supports two `sample_size` modes in config:
+
+- `sample_size_mode: "fixed"` (default): use `sample_size` as-is
+- `sample_size_mode: "auto"`: estimate the largest safe value from available system RAM
+
+Auto mode keys:
+
+- `sample_size_auto_ram_fraction` — fraction of currently available RAM budgeted for sampled arrays
+- `sample_size_auto_reserve_mb` — RAM reserved for OS/other processes
+- `sample_size_auto_overhead_factor` — safety multiplier for in-memory copies during preprocessing
+- `sample_size_auto_feature_hint` — estimated numeric feature count for memory modeling
+- `sample_size_auto_min` — floor for resolved sample size
+- `sample_size_auto_max` — optional hard cap (`null` to disable)
+
+Example:
+
+```json
+{
+  "sample_size": 50000,
+  "sample_size_mode": "auto",
+  "sample_size_auto_ram_fraction": 0.6,
+  "sample_size_auto_reserve_mb": 1024,
+  "sample_size_auto_overhead_factor": 6.0,
+  "sample_size_auto_feature_hint": 40,
+  "sample_size_auto_min": 10000,
+  "sample_size_auto_max": 1200000
+}
+```
+
+Runtime note:
+
+- The resolved value is written into `config.sample_size_resolved` in the run log.
+- This pipeline is RAM-bound for sampling/preprocessing. GPU VRAM mainly affects batch-level training memory, not full sampled dataset residency.
+
 ## Outputs
 
 After a successful run:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -35,6 +36,110 @@ from utils.preprocess import encode_labels, fit_transform_features, preprocess_s
 
 _DEFAULT_CONFIG_PATH = str((_REPO_ROOT / "configs" / "app_config_initial.json").resolve())
 _STATE_CACHE: dict[str, "PreparedState"] = {}
+
+
+def get_available_ram_bytes() -> int | None:
+	"""Return available system RAM in bytes, or None if unavailable."""
+	# Prefer psutil if installed in the user's environment.
+	try:
+		import psutil  # type: ignore
+
+		return int(psutil.virtual_memory().available)
+	except Exception:
+		pass
+
+	# Windows fallback via GlobalMemoryStatusEx
+	if sys.platform.startswith("win"):
+		try:
+			import ctypes
+
+			class _MEMORYSTATUSEX(ctypes.Structure):
+				_fields_ = [
+					("dwLength", ctypes.c_ulong),
+					("dwMemoryLoad", ctypes.c_ulong),
+					("ullTotalPhys", ctypes.c_ulonglong),
+					("ullAvailPhys", ctypes.c_ulonglong),
+					("ullTotalPageFile", ctypes.c_ulonglong),
+					("ullAvailPageFile", ctypes.c_ulonglong),
+					("ullTotalVirtual", ctypes.c_ulonglong),
+					("ullAvailVirtual", ctypes.c_ulonglong),
+					("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+				]
+
+			status = _MEMORYSTATUSEX()
+			status.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+			ok = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+			if ok:
+				return int(status.ullAvailPhys)
+		except Exception:
+			return None
+
+	# POSIX fallback
+	try:
+		if hasattr(os, "sysconf"):
+			pages = int(os.sysconf("SC_AVPHYS_PAGES"))
+			page_size = int(os.sysconf("SC_PAGE_SIZE"))
+			if pages > 0 and page_size > 0:
+				return pages * page_size
+	except Exception:
+		return None
+
+	return None
+
+
+def _resolve_sample_size_auto(
+	config: dict[str, Any],
+	available_ram_bytes: int,
+) -> int:
+	"""Compute RAM-safe sample size using the configured auto-sizing policy."""
+	ram_fraction = float(config["sample_size_auto_ram_fraction"])
+	reserve_mb = int(config["sample_size_auto_reserve_mb"])
+	overhead = float(config["sample_size_auto_overhead_factor"])
+	feature_hint = int(config["sample_size_auto_feature_hint"])
+	auto_min = int(config["sample_size_auto_min"])
+	auto_max = config.get("sample_size_auto_max")
+	auto_max_int = int(auto_max) if auto_max is not None else None
+
+	bytes_per_sample = max(1, int(feature_hint * 8 * overhead))
+	budget_bytes = int(available_ram_bytes * ram_fraction) - (reserve_mb * 1024 * 1024)
+	if budget_bytes <= 0:
+		return max(1, auto_min)
+
+	estimated = max(1, budget_bytes // bytes_per_sample)
+	if auto_max_int is not None:
+		estimated = min(estimated, auto_max_int)
+	return max(1, max(auto_min, estimated))
+
+
+def resolve_sample_size(config: dict[str, Any]) -> int:
+	"""Resolve effective sample_size from fixed or auto mode."""
+	mode = str(config.get("sample_size_mode", "fixed")).lower()
+	fixed = max(1, int(config.get("sample_size", 1)))
+	if mode != "auto":
+		return fixed
+
+	available = get_available_ram_bytes()
+	if available is None:
+		print(
+			"[sample_size:auto] available RAM not detectable; using fixed sample_size.",
+			flush=True,
+		)
+		return fixed
+
+	resolved = _resolve_sample_size_auto(config=config, available_ram_bytes=available)
+	if resolved < fixed:
+		print(
+			f"[sample_size:auto] resolved={resolved:,} (lower than fixed={fixed:,}) "
+			"to stay within RAM budget.",
+			flush=True,
+		)
+	else:
+		print(
+			f"[sample_size:auto] resolved={resolved:,} from available RAM "
+			f"(~{available / (1024**3):.2f} GiB available).",
+			flush=True,
+		)
+	return resolved
 
 
 @dataclass
@@ -122,6 +227,13 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"label_column": "Label",
 		"label_mode": 8,
 		"sample_size": 300000,
+		"sample_size_mode": "fixed",          # fixed | auto
+		"sample_size_auto_ram_fraction": 0.60, # % of available RAM usable for sampled arrays
+		"sample_size_auto_reserve_mb": 1024,   # reserve RAM for OS/other processes
+		"sample_size_auto_overhead_factor": 6.0,
+		"sample_size_auto_feature_hint": 40,   # CICIoT numeric-feature estimate
+		"sample_size_auto_min": 10000,
+		"sample_size_auto_max": None,
 		"test_size": 0.2,
 		"random_state": 42,
 		"drop_columns": [],
@@ -170,7 +282,7 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 	}
 
 	cfg = {**defaults, **loaded}
-	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold"}
+	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold", "secagg"}
 	if cfg["aggregation"] not in _valid_aggregations:
 		raise ValueError(f"aggregation must be one of: {', '.join(sorted(_valid_aggregations))}")
 	if int(cfg["num_rounds"]) <= 0:
@@ -179,6 +291,20 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		raise ValueError("num_clients must be > 1")
 	if int(cfg["local_epochs"]) <= 0:
 		raise ValueError("local_epochs must be > 0")
+	if str(cfg["sample_size_mode"]).lower() not in {"fixed", "auto"}:
+		raise ValueError("sample_size_mode must be one of: fixed, auto")
+	if float(cfg["sample_size_auto_ram_fraction"]) <= 0 or float(cfg["sample_size_auto_ram_fraction"]) > 1:
+		raise ValueError("sample_size_auto_ram_fraction must be in (0, 1]")
+	if int(cfg["sample_size_auto_reserve_mb"]) < 0:
+		raise ValueError("sample_size_auto_reserve_mb must be >= 0")
+	if float(cfg["sample_size_auto_overhead_factor"]) < 1.0:
+		raise ValueError("sample_size_auto_overhead_factor must be >= 1.0")
+	if int(cfg["sample_size_auto_feature_hint"]) <= 0:
+		raise ValueError("sample_size_auto_feature_hint must be > 0")
+	if int(cfg["sample_size_auto_min"]) <= 0:
+		raise ValueError("sample_size_auto_min must be > 0")
+	if cfg["sample_size_auto_max"] is not None and int(cfg["sample_size_auto_max"]) <= 0:
+		raise ValueError("sample_size_auto_max must be > 0 when provided")
 	if float(cfg["test_size"]) <= 0 or float(cfg["test_size"]) >= 1:
 		raise ValueError("test_size must be between 0 and 1")
 	if cfg["run_log_path"] is None:
@@ -234,9 +360,11 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 	config = normalize_config(loaded, config_path=cfg_path)
 
 	files = list_csv_files(config["dataset_dir"])
+	resolved_sample_size = resolve_sample_size(config)
+	config["sample_size_resolved"] = int(resolved_sample_size)
 	sampled_df = sample_rows_from_files(
 		files,
-		sample_size=int(config["sample_size"]),
+		sample_size=resolved_sample_size,
 		random_state=int(config["random_state"]),
 	)
 	x, y, feature_columns, prep_stats = preprocess_sampled_dataframe(

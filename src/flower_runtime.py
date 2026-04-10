@@ -199,7 +199,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
         # SCAFFOLD: per-client control variate c_i (same shape as model params)
         self._scaffold_c_i: list[np.ndarray] | None = None
 
-    def get_parameters(self, _config: dict[str, Any]) -> list[np.ndarray]:
+    def get_parameters(self, config: dict[str, Any]) -> list[np.ndarray]:
         return get_model_parameters(self.model)
 
     def _param_bytes(self, parameters: list[np.ndarray]) -> int:
