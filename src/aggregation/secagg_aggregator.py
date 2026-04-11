@@ -45,6 +45,12 @@ from typing import Any
 
 import numpy as np
 
+from src.aggregation._serialization import (
+    decode_indexed_blobs,
+    decode_int_list,
+    encode_indexed_blobs,
+    encode_int_list,
+)
 from src.aggregation.base import Aggregator, AggregationContext
 from src.aggregation.fedavg import FedAvgAggregator
 
@@ -98,21 +104,43 @@ class SecAggAggregator(Aggregator):
         - Fewer than SECAGG_THRESHOLD (7) clients respond in a round.
     """
 
-    def __init__(self, n_clients: int) -> None:
+    def __init__(
+        self,
+        n_clients: int,
+        client_example_counts: list[int] | None = None,
+        workflow_mode: bool = False,
+    ) -> None:
         self._n_clients = n_clients
         self._fallback  = FedAvgAggregator()
+        self._workflow_mode = workflow_mode
+        self._client_example_counts = client_example_counts or [1] * n_clients
+        self._phase_public_keys: dict[int, tuple[bytes, bytes]] = {}
+        self._phase_peer_kems: dict[int, list[tuple[int, bytes]]] = {}
+        self._phase_self_shares: dict[int, list[tuple[int, bytes]]] = {}
+        self._phase_recovery_shares: dict[int, list[tuple[int, bytes]]] = {}
+        self._phase_client_states: dict[int, bytes] = {}
+        self._proxy_client_map: dict[int, int] = {}
+        self._phase_self_reveals: dict[int, list[tuple[int, bytes]]] = {}
+        self._phase_recovery_reveals: dict[int, list[tuple[int, bytes]]] = {}
+        self._active_server: Any = None
+        self._active_shapes: list[tuple] | None = None
+        self._active_survivors: list[int] = []
+        self._active_dropouts: list[int] = []
 
         # Try to import the ctypes bindings.  Missing library → graceful fallback.
         self._SecAggSimulator: Any = None
+        self._SecAggServerState: Any = None
         self._lib_ok = False
 
         try:
             from SecAgg.python_bindings.secagg_ctypes import (
+                SecAggServerState,
                 SecAggSimulator,
                 is_available,
             )
             if is_available():
                 self._SecAggSimulator = SecAggSimulator
+                self._SecAggServerState = SecAggServerState
                 self._lib_ok = True
                 print(
                     "[SecAggAggregator] C library loaded. "
@@ -135,6 +163,120 @@ class SecAggAggregator(Aggregator):
 
     # ── Main aggregation ───────────────────────────────────────────────────
 
+    def _phase_name(self, server_round: int) -> str:
+        if not self._workflow_mode:
+            return "compat"
+        return ["collect_keys", "collect_kems", "collect_shares", "masked_fit", "collect_reveals"][(server_round - 1) % 5]
+
+    def phase_name(self, server_round: int) -> str:
+        return self._phase_name(server_round)
+
+    def _norm_client_id(self, client_id: int) -> int:
+        cid = int(client_id)
+        if 0 <= cid < self._n_clients:
+            return cid
+        return cid % self._n_clients
+
+    def logical_round(self, server_round: int) -> int:
+        return ((server_round - 1) // 5) + 1
+
+    def is_training_round(self, server_round: int) -> bool:
+        return self._phase_name(server_round) == "masked_fit"
+
+    def is_model_update_round(self, server_round: int) -> bool:
+        return self._phase_name(server_round) == "collect_reveals" if self._workflow_mode else True
+
+    def _logical_client_id(self, proxy_client_id: int) -> int:
+        proxy_client_id = int(proxy_client_id)
+        mapped = self._proxy_client_map.get(proxy_client_id)
+        if mapped is not None:
+            return mapped
+        return self._norm_client_id(proxy_client_id)
+
+    def get_fit_config(self, client_id: int, server_round: int) -> dict:
+        if not self._workflow_mode:
+            return {}
+        client_id = self._logical_client_id(client_id)
+        phase = self._phase_name(server_round)
+        logical_round = self.logical_round(server_round)
+        cfg: dict[str, Any] = {
+            "secagg_phase": phase,
+            "secagg_logical_round": logical_round,
+            "secagg_round_id": _round_id(logical_round),
+        }
+        if phase == "collect_reveals" and client_id not in self._active_survivors:
+            cfg["secagg_skip"] = True
+            return cfg
+        if phase != "collect_keys":
+            state_blob = self._phase_client_states.get(client_id)
+            if isinstance(state_blob, bytes) and state_blob:
+                cfg["secagg_client_state"] = state_blob
+            elif phase in {"masked_fit", "collect_reveals"}:
+                cfg["secagg_skip"] = True
+                return cfg
+        if phase == "collect_kems":
+            cfg["secagg_peer_public_keys"] = encode_indexed_blobs(
+                [
+                    (peer_id, sign_pk + box_pk)
+                    for peer_id, (sign_pk, box_pk) in sorted(self._phase_public_keys.items())
+                    if peer_id != client_id
+                ]
+            )
+        elif phase == "collect_shares":
+            cfg["secagg_inbound_peer_kems"] = encode_indexed_blobs(
+                [
+                    (sender_id, blob)
+                    for sender_id, entries in self._phase_peer_kems.items()
+                    for recipient_id, blob in entries
+                    if recipient_id == client_id
+                ]
+            )
+        elif phase == "masked_fit":
+            cfg["secagg_inbound_self_shares"] = encode_indexed_blobs(
+                [
+                    (owner_id, blob)
+                    for owner_id, entries in self._phase_self_shares.items()
+                    for recipient_id, blob in entries
+                    if recipient_id == client_id
+                ]
+            )
+            cfg["secagg_inbound_recovery_shares"] = encode_indexed_blobs(
+                [
+                    (owner_id, blob)
+                    for owner_id, entries in self._phase_recovery_shares.items()
+                    for recipient_id, blob in entries
+                    if recipient_id == client_id
+                ]
+            )
+            cfg["secagg_active_bits"] = int((1 << self._n_clients) - 1)
+            total = max(sum(self._client_example_counts), 1)
+            cfg["secagg_weight_scale"] = float(self._client_example_counts[client_id] / total)
+        elif phase == "collect_reveals":
+            cfg["secagg_self_reveal_targets"] = encode_int_list(self._active_survivors)
+            cfg["secagg_recovery_reveal_targets"] = encode_int_list(self._active_dropouts)
+        return cfg
+
+    def process_fit_result(self, client_id: int, metrics: dict) -> None:
+        if not self._workflow_mode:
+            return
+        proxy_client_id = int(client_id)
+        client_id = self._norm_client_id(int(metrics.get("client_id", client_id)))
+        self._proxy_client_map[proxy_client_id] = client_id
+        if isinstance(metrics.get("secagg_sign_pk"), bytes) and isinstance(metrics.get("secagg_box_pk"), bytes):
+            self._phase_public_keys[client_id] = (metrics["secagg_sign_pk"], metrics["secagg_box_pk"])
+        if isinstance(metrics.get("secagg_peer_kems"), bytes):
+            self._phase_peer_kems[client_id] = decode_indexed_blobs(metrics["secagg_peer_kems"])
+        if isinstance(metrics.get("secagg_self_shares"), bytes):
+            self._phase_self_shares[client_id] = decode_indexed_blobs(metrics["secagg_self_shares"])
+        if isinstance(metrics.get("secagg_recovery_shares"), bytes):
+            self._phase_recovery_shares[client_id] = decode_indexed_blobs(metrics["secagg_recovery_shares"])
+        if isinstance(metrics.get("secagg_self_reveals"), bytes):
+            self._phase_self_reveals[client_id] = decode_indexed_blobs(metrics["secagg_self_reveals"])
+        if isinstance(metrics.get("secagg_recovery_reveals"), bytes):
+            self._phase_recovery_reveals[client_id] = decode_indexed_blobs(metrics["secagg_recovery_reveals"])
+        if isinstance(metrics.get("secagg_client_state"), bytes):
+            self._phase_client_states[client_id] = metrics["secagg_client_state"]
+
     def aggregate(
         self,
         updates: list[list[np.ndarray]],
@@ -153,6 +295,16 @@ class SecAggAggregator(Aggregator):
         """
         if not updates:
             return []
+
+        if self._workflow_mode:
+            phase = self._phase_name(context.server_round)
+            if phase in {"collect_keys", "collect_kems", "collect_shares"}:
+                return self._fallback.aggregate(updates, context)
+            if phase == "masked_fit":
+                return self._aggregate_masked_fit(updates, context)
+            if phase == "collect_reveals":
+                return self._aggregate_reveals(updates, context)
+            return self._fallback.aggregate(updates, context)
 
         # Always fall back if the library is unavailable
         if not self._lib_ok:
@@ -197,6 +349,76 @@ class SecAggAggregator(Aggregator):
             return self._fallback.aggregate(updates, context)
 
         return _unflatten(result, shapes)
+
+    def _aggregate_masked_fit(
+        self,
+        updates: list[list[np.ndarray]],
+        context: AggregationContext,
+    ) -> list[np.ndarray] | None:
+        if not self._lib_ok or self._SecAggServerState is None:
+            return self._fallback.aggregate(updates, context)
+
+        flat0, shapes = _flatten(updates[0])
+        server = self._SecAggServerState(
+            n_clients=self._n_clients,
+            update_len=len(flat0),
+            round_id=_round_id(self.logical_round(context.server_round)),
+        )
+
+        for client_id, (sign_pk, box_pk) in self._phase_public_keys.items():
+            server.register_client_keys(client_id, sign_pk, box_pk)
+
+        for client_update in updates:
+            flat, _ = _flatten(client_update)
+            server.accumulate_masked_update(flat)
+
+        survivors = [self._logical_client_id(cid) for cid in context.client_ids]
+        server.finalize_round(survivors)
+
+        self._active_server = server
+        self._active_shapes = shapes
+        self._active_survivors = survivors
+        self._active_dropouts = [cid for cid in range(self._n_clients) if cid not in survivors]
+        return None
+
+    def _aggregate_reveals(
+        self,
+        updates: list[list[np.ndarray]],
+        context: AggregationContext,
+    ) -> list[np.ndarray]:
+        if self._active_server is None or self._active_shapes is None:
+            raise RuntimeError("SecAgg reveal phase missing active server state")
+
+        for target_id in self._active_survivors:
+            for entries in self._phase_self_reveals.values():
+                for revealed_target_id, blob in entries:
+                    if revealed_target_id == target_id:
+                        self._active_server.install_self_share(target_id, blob)
+
+        for target_id in self._active_dropouts:
+            for entries in self._phase_recovery_reveals.values():
+                for revealed_target_id, blob in entries:
+                    if revealed_target_id == target_id:
+                        self._active_server.install_recovery_share(target_id, blob)
+
+        update_len = len(_flatten(updates[0])[0])
+        recovered = self._active_server.recover_aggregate(update_len)
+        shapes = self._active_shapes
+        self._clear_workflow_state()
+        return _unflatten(recovered, shapes)
+
+    def _clear_workflow_state(self) -> None:
+        self._phase_public_keys = {}
+        self._phase_peer_kems = {}
+        self._phase_self_shares = {}
+        self._phase_recovery_shares = {}
+        self._phase_client_states = {}
+        self._phase_self_reveals = {}
+        self._phase_recovery_reveals = {}
+        self._active_server = None
+        self._active_shapes = None
+        self._active_survivors = []
+        self._active_dropouts = []
 
     # ── Internal protocol runner ───────────────────────────────────────────
 

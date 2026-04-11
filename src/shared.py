@@ -199,6 +199,9 @@ def resolve_config_path_from_context(context: Any) -> str | None:
 	config_path = run_cfg.get("config_path") or run_cfg.get("config-path")
 	if isinstance(config_path, str) and config_path.strip():
 		return config_path.strip()
+	env_config_path = os.environ.get("FLOWER_APP_CONFIG_PATH", "").strip()
+	if env_config_path:
+		return env_config_path
 	return None
 
 
@@ -473,8 +476,12 @@ def evaluate_global_model(
 	)
 
 	improved = metrics["accuracy"] > best_so_far
+	display_round = int(server_round)
+	display_total = int(state.config["num_rounds"])
+	if str(state.config.get("aggregation", "fedavg")).lower() == "secagg":
+		display_round = ((int(server_round) - 1) // 5) + 1
 	print(
-		f"[round {server_round:03d}/{int(state.config['num_rounds']):03d}] "
+		f"[round {display_round:03d}/{display_total:03d}] "
 		f"acc={metrics['accuracy']:.4f} bal_acc={metrics['balanced_accuracy']:.4f} "
 		f"f1={metrics['f1_macro']:.4f} prec={metrics['precision_macro']:.4f} "
 		f"rec={metrics['recall_macro']:.4f} loss={eval_result['loss']:.6f}"
@@ -482,6 +489,83 @@ def evaluate_global_model(
 		flush=True,
 	)
 	return float(eval_result["loss"]), metrics
+
+
+def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
+	if not fit_history:
+		return {
+			"rounds_completed": 0,
+			"communication": {
+				"total_bytes": 0,
+				"model_bytes": 0,
+				"secagg_control_bytes": 0,
+				"secagg_state_sync_bytes": 0,
+			},
+			"latency": {
+				"avg_aggregation_ms": 0.0,
+				"max_aggregation_ms": 0.0,
+			},
+			"resources": {
+				"max_straggler_delay_s": None,
+				"total_energy_mj": None,
+			},
+			"phase_summary": {},
+		}
+
+	def _sum_int(key: str) -> int:
+		return int(sum(int(round(h.get(key, 0) or 0)) for h in fit_history))
+
+	agg_latencies = [float(h.get("aggregation_latency_s", 0.0) or 0.0) for h in fit_history]
+	straggler_values = [float(h["straggler_delay_s"]) for h in fit_history if h.get("straggler_delay_s") is not None]
+	energy_values = [float(h["total_energy_mj"]) for h in fit_history if h.get("total_energy_mj") is not None]
+
+	phase_summary: dict[str, dict[str, Any]] = {}
+	for row in fit_history:
+		phase = str(row.get("secagg_phase", "train"))
+		entry = phase_summary.setdefault(
+			phase,
+			{
+				"rounds": 0,
+				"communication_bytes": 0,
+				"model_bytes": 0,
+				"secagg_control_bytes": 0,
+				"secagg_state_sync_bytes": 0,
+				"avg_aggregation_ms": 0.0,
+			},
+		)
+		entry["rounds"] += 1
+		entry["communication_bytes"] += int(row.get("communication_cost_bytes", 0) or 0)
+		entry["model_bytes"] += int(row.get("model_communication_bytes", row.get("communication_cost_bytes", 0)) or 0)
+		entry["secagg_control_bytes"] += int(row.get("secagg_control_uplink_bytes", 0) or 0) + int(row.get("secagg_control_downlink_bytes", 0) or 0)
+		entry["secagg_state_sync_bytes"] += int(row.get("secagg_state_uplink_bytes", 0) or 0) + int(row.get("secagg_state_downlink_bytes", 0) or 0)
+		entry["avg_aggregation_ms"] += float(row.get("aggregation_latency_s", 0.0) or 0.0) * 1000.0
+
+	for entry in phase_summary.values():
+		entry["avg_aggregation_ms"] = round(entry["avg_aggregation_ms"] / max(entry["rounds"], 1), 3)
+
+	logical_rounds_completed = sum(1 for row in fit_history if str(row.get("secagg_phase", "train")) == "collect_reveals")
+	if logical_rounds_completed == 0:
+		logical_rounds_completed = len(fit_history)
+
+	return {
+		"rounds_completed": len(fit_history),
+		"logical_rounds_completed": logical_rounds_completed,
+		"communication": {
+			"total_bytes": _sum_int("communication_cost_bytes"),
+			"model_bytes": _sum_int("model_communication_bytes") or _sum_int("communication_cost_bytes"),
+			"secagg_control_bytes": _sum_int("secagg_control_uplink_bytes") + _sum_int("secagg_control_downlink_bytes"),
+			"secagg_state_sync_bytes": _sum_int("secagg_state_uplink_bytes") + _sum_int("secagg_state_downlink_bytes"),
+		},
+		"latency": {
+			"avg_aggregation_ms": round((sum(agg_latencies) / max(len(agg_latencies), 1)) * 1000.0, 3),
+			"max_aggregation_ms": round(max(agg_latencies, default=0.0) * 1000.0, 3),
+		},
+		"resources": {
+			"max_straggler_delay_s": round(max(straggler_values), 4) if straggler_values else None,
+			"total_energy_mj": round(sum(energy_values), 2) if energy_values else None,
+		},
+		"phase_summary": phase_summary,
+	}
 
 
 def persist_final_artifacts(state: PreparedState) -> None:
@@ -507,6 +591,33 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			convergence_round = int(h["round"])
 			break
 
+	performance_summary = summarize_fit_history(state.fit_history)
+	final_metrics = state.centralized_history[-1] if state.centralized_history else None
+	comparison_summary = {
+		"aggregation_method": str(state.config.get("aggregation", "fedavg")).lower(),
+		"model_type": str(state.config["model_type"]),
+		"num_clients": int(state.config["num_clients"]),
+		"configured_rounds": int(state.config["num_rounds"]),
+		"completed_server_rounds": int(performance_summary["rounds_completed"]),
+		"logical_rounds_completed": int(
+			performance_summary["phase_summary"].get("collect_reveals", {}).get("rounds", performance_summary["rounds_completed"])
+		),
+		"final_accuracy": float(final_metrics["accuracy"]) if final_metrics else None,
+		"final_balanced_accuracy": float(final_metrics["balanced_accuracy"]) if final_metrics else None,
+		"final_f1_macro": float(final_metrics["f1_macro"]) if final_metrics else None,
+		"final_loss": float(final_metrics["test_loss"]) if final_metrics else None,
+		"convergence_round": convergence_round,
+		"total_training_time_s": round(total_training_time_s, 3),
+		"total_communication_bytes": int(performance_summary["communication"]["total_bytes"]),
+		"model_communication_bytes": int(performance_summary["communication"]["model_bytes"]),
+		"secagg_control_bytes": int(performance_summary["communication"]["secagg_control_bytes"]),
+		"secagg_state_sync_bytes": int(performance_summary["communication"]["secagg_state_sync_bytes"]),
+		"avg_aggregation_ms": float(performance_summary["latency"]["avg_aggregation_ms"]),
+		"max_aggregation_ms": float(performance_summary["latency"]["max_aggregation_ms"]),
+		"max_straggler_delay_s": performance_summary["resources"]["max_straggler_delay_s"],
+		"total_energy_mj": performance_summary["resources"]["total_energy_mj"],
+	}
+
 	run_log_path = Path(str(state.config["run_log_path"]))
 	run_log_path.parent.mkdir(parents=True, exist_ok=True)
 	log_payload = {
@@ -519,7 +630,9 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"device_profile_summary": profile_summary(state.device_profiles),
 		"centralized_history": state.centralized_history,
 		"fit_history": state.fit_history,
-		"final_metrics": state.centralized_history[-1] if state.centralized_history else None,
+		"performance_summary": performance_summary,
+		"comparison_summary": comparison_summary,
+		"final_metrics": final_metrics,
 		"convergence_round": convergence_round,
 		"total_training_time_s": round(total_training_time_s, 3),
 	}
@@ -532,7 +645,7 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"model_type": state.config["model_type"],
 			"model_backend": "torch",
 			"fl_framework": "flower-app",
-			"fl_strategy": "fedavg",
+			"fl_strategy": str(state.config.get("aggregation", "fedavg")).lower(),
 			"scaler": state.scaler,
 			"label_encoder": state.label_encoder,
 			"feature_columns": state.feature_columns,
@@ -540,7 +653,9 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"label_mode": state.config["label_mode"],
 			"torch_training": final_model.to_artifact(),
 			"fl_config": state.config,
-			"metrics": state.centralized_history[-1] if state.centralized_history else None,
+			"metrics": final_metrics,
+			"performance_summary": performance_summary,
+			"comparison_summary": comparison_summary,
 			"convergence_round": convergence_round,
 			"total_training_time_s": round(total_training_time_s, 3),
 			"run_log_path": str(run_log_path.resolve()),

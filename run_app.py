@@ -43,6 +43,7 @@ def run_python_simulation(cfg: dict) -> None:
 		num_supernodes=int(cfg["num_clients"]),
 		backend_name="ray",
 		backend_config=backend_config,
+
 	)
 
 
@@ -53,6 +54,7 @@ def main() -> None:
 	os.environ.setdefault("RAY_DISABLE_CUSTOM_METRICS", "1")
 	os.environ.setdefault("RAY_event_stats", "0")
 	shared.set_default_config_path(args.config)
+	os.environ["FLOWER_APP_CONFIG_PATH"] = str(shared.resolve_config_path(args.config))
 	state = shared.get_or_prepare_state(args.config)
 	cfg = state.config
 	print(
@@ -84,16 +86,32 @@ def main() -> None:
 			else:
 				raise exc
 
-	run_python_simulation(cfg)
-
-	shared.persist_final_artifacts(state)
-	if state.centralized_history:
-		final = state.centralized_history[-1]
+	simulation_interrupted = False
+	try:
+		run_python_simulation(cfg)
+	except KeyboardInterrupt:
+		simulation_interrupted = True
 		print(
-			f"Final metrics | acc={final['accuracy']:.4f} | "
+			"[warn] Flower simulation interrupted during shutdown. "
+			"Attempting to persist the latest available model and metrics.",
+			flush=True,
+		)
+
+	if shared.LatestModelStore.latest_global_ndarrays is not None and state.centralized_history:
+		shared.persist_final_artifacts(state)
+		final = state.centralized_history[-1]
+		status = "Latest available metrics" if simulation_interrupted else "Final metrics"
+		print(
+			f"{status} | acc={final['accuracy']:.4f} | "
 			f"bal_acc={final['balanced_accuracy']:.4f} | f1_macro={final['f1_macro']:.4f}",
 			flush=True,
 		)
+	elif simulation_interrupted:
+		print(
+			"[warn] Simulation stopped before any global model checkpoint was available.",
+			flush=True,
+		)
+		raise SystemExit(130)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,9 @@ tests/test_aggregation.py — Unit tests for aggregation backends.
 
 Run with:  pytest tests/test_aggregation.py -v
 """
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -14,6 +17,8 @@ from src.aggregation.secagg_aggregator import (
     _unflatten,
     _round_id,
 )
+from src.server_app import weighted_average_metrics
+from src.shared import summarize_fit_history
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -215,3 +220,176 @@ class TestSecAggAggregatorLive:
         result = agg.aggregate([[u] for u in updates], ctx)
 
         np.testing.assert_allclose(result[0], expected[0], rtol=1e-4, atol=1e-4)
+
+
+class TestReportingSummaries:
+    def test_weighted_average_metrics_skips_secagg_transport_fields(self):
+        metrics = [
+            (
+                2,
+                {
+                    "best_val_loss": 1.0,
+                    "client_id": 1.0,
+                    "secagg_phase": "collect_keys",
+                    "secagg_control_uplink_bytes": 100.0,
+                    "secagg_control_downlink_bytes": 50.0,
+                    "secagg_state_uplink_bytes": 10.0,
+                    "secagg_state_downlink_bytes": 5.0,
+                },
+            ),
+            (
+                1,
+                {
+                    "best_val_loss": 4.0,
+                    "client_id": 2.0,
+                    "secagg_phase": "collect_keys",
+                    "secagg_control_uplink_bytes": 200.0,
+                    "secagg_control_downlink_bytes": 60.0,
+                    "secagg_state_uplink_bytes": 20.0,
+                    "secagg_state_downlink_bytes": 6.0,
+                },
+            ),
+        ]
+
+        result = weighted_average_metrics(metrics)
+
+        assert "client_id" not in result
+        assert "secagg_phase" not in result
+        assert "secagg_control_uplink_bytes" not in result
+        assert result["best_val_loss"] == pytest.approx((2.0 * 1.0 + 1.0 * 4.0) / 3.0)
+
+    def test_summarize_fit_history_non_secagg_defaults(self):
+        fit_history = [
+            {
+                "round": 1,
+                "aggregation_latency_s": 0.01,
+                "communication_cost_bytes": 1000,
+                "straggler_delay_s": 1.5,
+                "total_energy_mj": 10.0,
+            },
+            {
+                "round": 2,
+                "aggregation_latency_s": 0.02,
+                "communication_cost_bytes": 3000,
+                "straggler_delay_s": 2.5,
+                "total_energy_mj": 20.0,
+            },
+        ]
+
+        summary = summarize_fit_history(fit_history)
+
+        assert summary["rounds_completed"] == 2
+        assert summary["logical_rounds_completed"] == 2
+        assert summary["communication"]["total_bytes"] == 4000
+        assert summary["communication"]["model_bytes"] == 4000
+        assert summary["communication"]["secagg_control_bytes"] == 0
+        assert summary["communication"]["secagg_state_sync_bytes"] == 0
+        assert summary["latency"]["avg_aggregation_ms"] == pytest.approx(15.0)
+        assert summary["latency"]["max_aggregation_ms"] == pytest.approx(20.0)
+        assert summary["resources"]["max_straggler_delay_s"] == pytest.approx(2.5)
+        assert summary["resources"]["total_energy_mj"] == pytest.approx(30.0)
+        assert summary["phase_summary"]["train"]["rounds"] == 2
+
+    def test_summarize_fit_history_secagg_phase_breakdown(self):
+        fit_history = [
+            {
+                "round": 1,
+                "secagg_phase": "collect_keys",
+                "aggregation_latency_s": 0.001,
+                "communication_cost_bytes": 100,
+                "model_communication_bytes": 10,
+                "secagg_control_uplink_bytes": 20,
+                "secagg_control_downlink_bytes": 30,
+                "secagg_state_uplink_bytes": 5,
+                "secagg_state_downlink_bytes": 35,
+            },
+            {
+                "round": 2,
+                "secagg_phase": "collect_reveals",
+                "aggregation_latency_s": 0.002,
+                "communication_cost_bytes": 200,
+                "model_communication_bytes": 20,
+                "secagg_control_uplink_bytes": 40,
+                "secagg_control_downlink_bytes": 10,
+                "secagg_state_uplink_bytes": 15,
+                "secagg_state_downlink_bytes": 115,
+            },
+        ]
+
+        summary = summarize_fit_history(fit_history)
+
+        assert summary["rounds_completed"] == 2
+        assert summary["logical_rounds_completed"] == 1
+        assert summary["communication"]["total_bytes"] == 300
+        assert summary["communication"]["model_bytes"] == 30
+        assert summary["communication"]["secagg_control_bytes"] == 100
+        assert summary["communication"]["secagg_state_sync_bytes"] == 170
+        assert summary["phase_summary"]["collect_keys"]["communication_bytes"] == 100
+        assert summary["phase_summary"]["collect_reveals"]["secagg_control_bytes"] == 50
+
+
+class TestExperimentConfigs:
+    def test_method_configs_share_same_baseline(self):
+        config_dir = Path(__file__).resolve().parents[1] / "configs"
+        config_names = [
+            "app_config_initial.json",
+            "app_config_fedprox.json",
+            "app_config_fedmedian.json",
+            "app_config_scaffold.json",
+            "app_config_secagg.json",
+        ]
+        configs = {
+            name: json.loads((config_dir / name).read_text(encoding="utf-8"))
+            for name in config_names
+        }
+
+        baseline_keys = [
+            "label_mode",
+            "num_rounds",
+            "num_clients",
+            "local_epochs",
+            "batch_size",
+            "learning_rate",
+            "scheduler",
+            "partition",
+            "class_weight_power",
+            "class_weight_clip_max",
+            "hidden_layer_sizes",
+            "use_batch_norm",
+            "grad_clip_norm",
+            "model_type",
+            "dataset_dir",
+            "label_column",
+            "sample_size",
+            "sample_size_mode",
+            "test_size",
+            "random_state",
+            "drop_columns",
+            "weight_decay",
+            "optimizer",
+            "dropout",
+            "fraction_fit",
+            "fraction_evaluate",
+            "device_heterogeneity",
+            "simulate_dropout",
+            "no_class_weights",
+            "device",
+            "use_gpu",
+            "gpu_id",
+            "num_cpus_per_client",
+            "num_gpus_per_client",
+            "disable_cudnn_for_lstm",
+        ]
+
+        reference = configs["app_config_initial.json"]
+        for name, cfg in configs.items():
+            for key in baseline_keys:
+                assert cfg[key] == reference[key], f"{name} drifted on baseline key '{key}'"
+
+        assert configs["app_config_initial.json"]["aggregation"] == "fedavg"
+        assert configs["app_config_fedprox.json"]["aggregation"] == "fedprox"
+        assert configs["app_config_fedprox.json"]["fedprox_mu"] == pytest.approx(0.01)
+        assert configs["app_config_fedmedian.json"]["aggregation"] == "fedmedian"
+        assert configs["app_config_scaffold.json"]["aggregation"] == "scaffold"
+        assert configs["app_config_scaffold.json"]["scaffold_server_lr"] == pytest.approx(1.0)
+        assert configs["app_config_secagg.json"]["aggregation"] == "secagg"

@@ -50,3 +50,61 @@ def decode_arrays(data: bytes) -> list[np.ndarray]:
         offset += nbytes
         arrays.append(arr)
     return arrays
+
+
+def encode_blob_list(blobs: list[bytes]) -> bytes:
+    parts: list[bytes] = [struct.pack("<I", len(blobs))]
+    for blob in blobs:
+        parts.append(struct.pack("<I", len(blob)))
+        parts.append(blob)
+    return b"".join(parts)
+
+
+def decode_blob_list(data: bytes) -> list[bytes]:
+    offset = 0
+    (count,) = struct.unpack_from("<I", data, offset)
+    offset += 4
+    blobs: list[bytes] = []
+    for _ in range(count):
+        (length,) = struct.unpack_from("<I", data, offset)
+        offset += 4
+        blob = data[offset: offset + length]
+        offset += length
+        blobs.append(bytes(blob))
+    return blobs
+
+
+def encode_indexed_blobs(entries: list[tuple[int, bytes]]) -> bytes:
+    parts: list[bytes] = [struct.pack("<I", len(entries))]
+    for idx, blob in entries:
+        parts.append(struct.pack("<II", idx, len(blob)))
+        parts.append(blob)
+    return b"".join(parts)
+
+
+def decode_indexed_blobs(data: bytes) -> list[tuple[int, bytes]]:
+    offset = 0
+    (count,) = struct.unpack_from("<I", data, offset)
+    offset += 4
+    entries: list[tuple[int, bytes]] = []
+    for _ in range(count):
+        idx, length = struct.unpack_from("<II", data, offset)
+        offset += 8
+        blob = data[offset: offset + length]
+        offset += length
+        entries.append((int(idx), bytes(blob)))
+    return entries
+
+
+def encode_int_list(values: list[int]) -> bytes:
+    return struct.pack(f"<I{len(values)}I", len(values), *values)
+
+
+def decode_int_list(data: bytes) -> list[int]:
+    offset = 0
+    (count,) = struct.unpack_from("<I", data, offset)
+    offset += 4
+    if count == 0:
+        return []
+    values = struct.unpack_from(f"<{count}I", data, offset)
+    return [int(v) for v in values]

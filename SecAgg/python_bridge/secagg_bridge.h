@@ -1,9 +1,10 @@
 /**
- * secagg_bridge.h — Python-facing C API for the SecAgg simulation.
+ * secagg_bridge.h — Python-facing C API for SecAgg.
  *
- * Provides an opaque handle that encapsulates the full SecAgg+ protocol
- * (ML-KEM-768 key exchange, ML-DSA-65 signatures, Shamir sharing, masking,
- * and server-side recovery) in a simulation where all parties run server-side.
+ * Exposes:
+ *   1. Lower-level client/server round handles for real protocol wiring.
+ *   2. The older all-in-one simulator kept for compatibility while Python
+ *      integration is migrated away from server-side-only simulation.
  *
  * Build:
  *   cmake -B build -DBUILD_PYTHON_BRIDGE=ON
@@ -33,8 +34,18 @@ extern "C" {
   #define SECAGG_API __attribute__((visibility("default")))
 #endif
 
-/** Opaque simulation handle — one per FL round. */
+/** Opaque handles used by the bridge. */
+typedef struct secagg_client_handle secagg_client_handle_t;
+typedef struct secagg_server_handle secagg_server_handle_t;
 typedef struct secagg_sim secagg_sim_t;
+
+/**
+ * Serialized Shamir share format used by the bridge:
+ *   byte 0      : x coordinate
+ *   bytes 1..4  : little-endian uint32 secret_len
+ *   bytes 5..   : y payload (secret_len bytes)
+ */
+#define SECAGG_SERIALIZED_SHARE_HEADER_LEN 5
 
 /**
  * secagg_sim_crypto_init — initialize libsodium.
@@ -42,6 +53,152 @@ typedef struct secagg_sim secagg_sim_t;
  * Returns 0 on success, non-zero on failure.
  */
 SECAGG_API int secagg_sim_crypto_init(void);
+
+/* ── Client handle API ───────────────────────────────────────────── */
+
+SECAGG_API secagg_client_handle_t *secagg_client_new(
+    int            client_id,
+    int            n_clients,
+    uint32_t       update_len,
+    const uint8_t *round_id
+);
+
+SECAGG_API void secagg_client_free(secagg_client_handle_t *client);
+
+SECAGG_API int secagg_client_get_public_keys(
+    const secagg_client_handle_t *client,
+    uint8_t                      *sign_pk_out,
+    uint32_t                      sign_pk_cap,
+    uint8_t                      *box_pk_out,
+    uint32_t                      box_pk_cap
+);
+
+SECAGG_API int secagg_client_register_peer_keys(
+    secagg_client_handle_t *client,
+    int                     peer_id,
+    const uint8_t          *sign_pk,
+    uint32_t                sign_pk_len,
+    const uint8_t          *box_pk,
+    uint32_t                box_pk_len
+);
+
+SECAGG_API int secagg_client_make_peer_kem_ciphertext(
+    secagg_client_handle_t *client,
+    int                     peer_id,
+    uint8_t               **kem_ct_out,
+    uint32_t               *kem_ct_len_out
+);
+
+SECAGG_API int secagg_client_accept_peer_kem_ciphertext(
+    secagg_client_handle_t *client,
+    int                     peer_id,
+    const uint8_t          *kem_ct,
+    uint32_t                kem_ct_len
+);
+
+SECAGG_API int secagg_client_build_shares(secagg_client_handle_t *client);
+
+SECAGG_API int secagg_client_export_self_share(
+    secagg_client_handle_t *client,
+    int                     recipient_id,
+    uint8_t               **share_out,
+    uint32_t               *share_len_out
+);
+
+SECAGG_API int secagg_client_export_recovery_share(
+    secagg_client_handle_t *client,
+    int                     recipient_id,
+    uint8_t               **share_out,
+    uint32_t               *share_len_out
+);
+
+SECAGG_API int secagg_client_install_self_share(
+    secagg_client_handle_t *client,
+    int                     owner_id,
+    const uint8_t          *share_data,
+    uint32_t                share_len
+);
+
+SECAGG_API int secagg_client_install_recovery_share(
+    secagg_client_handle_t *client,
+    int                     owner_id,
+    const uint8_t          *share_data,
+    uint32_t                share_len
+);
+
+SECAGG_API int secagg_client_mask_update(
+    secagg_client_handle_t *client,
+    float                  *update,
+    uint32_t                active_bits
+);
+
+SECAGG_API int secagg_client_export_state(
+    const secagg_client_handle_t *client,
+    uint8_t                     **state_out,
+    uint32_t                     *state_len_out
+);
+
+SECAGG_API secagg_client_handle_t *secagg_client_import_state(
+    const uint8_t *state_data,
+    uint32_t       state_len
+);
+
+SECAGG_API void secagg_buffer_free(void *ptr);
+
+/* ── Server handle API ───────────────────────────────────────────── */
+
+SECAGG_API secagg_server_handle_t *secagg_server_new(
+    int            n_clients,
+    uint32_t       update_len,
+    const uint8_t *round_id
+);
+
+SECAGG_API void secagg_server_free(secagg_server_handle_t *server);
+
+SECAGG_API int secagg_server_get_public_key(
+    const secagg_server_handle_t *server,
+    uint8_t                      *box_pk_out,
+    uint32_t                      box_pk_cap
+);
+
+SECAGG_API int secagg_server_register_client_keys(
+    secagg_server_handle_t *server,
+    int                     client_id,
+    const uint8_t          *sign_pk,
+    uint32_t                sign_pk_len,
+    const uint8_t          *box_pk,
+    uint32_t                box_pk_len
+);
+
+SECAGG_API int secagg_server_accumulate_masked_update(
+    secagg_server_handle_t *server,
+    const float            *masked_update
+);
+
+SECAGG_API int secagg_server_finalize_round(
+    secagg_server_handle_t *server,
+    const int              *received_ids,
+    int                     n_received
+);
+
+SECAGG_API int secagg_server_install_self_share(
+    secagg_server_handle_t *server,
+    int                     target_id,
+    const uint8_t          *share_data,
+    uint32_t                share_len
+);
+
+SECAGG_API int secagg_server_install_recovery_share(
+    secagg_server_handle_t *server,
+    int                     target_id,
+    const uint8_t          *share_data,
+    uint32_t                share_len
+);
+
+SECAGG_API int secagg_server_recover_aggregate(
+    secagg_server_handle_t *server,
+    float                  *result_out
+);
 
 /**
  * secagg_sim_new — allocate a new simulation context.

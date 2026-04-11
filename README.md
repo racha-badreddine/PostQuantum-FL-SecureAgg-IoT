@@ -77,6 +77,17 @@ Primary config file:
 
 - `configs/app_config_initial.json`
 
+Comparison config set:
+
+- `configs/app_config_initial.json` (`fedavg`)
+- `configs/app_config_fedprox.json`
+- `configs/app_config_fedmedian.json`
+- `configs/app_config_scaffold.json`
+- `configs/app_config_secagg.json`
+
+These five configs are aligned on the same baseline training/data settings so
+the aggregation method is the main experimental variable.
+
 Important fields:
 
 - FL loop: `num_rounds`, `num_clients`, `local_epochs`

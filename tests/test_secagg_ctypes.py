@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 
 from SecAgg.python_bindings.secagg_ctypes import (
+    SecAggClientState,
+    SecAggServerState,
     SecAggSimulator,
     is_available,
     _find_library,
@@ -183,3 +185,120 @@ class TestSecAggProtocolSmoke:
     def test_last_error_returns_string(self):
         err = _last_error()
         assert isinstance(err, str)
+
+
+class TestSecAggClientServerState:
+    @pytest.fixture(autouse=True)
+    def skip_if_no_lib(self):
+        if not is_available():
+            pytest.skip("SecAgg C library not built")
+
+    def test_client_server_setup_path(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x05" * 16
+
+        server = SecAggServerState(n_clients=n_clients, update_len=update_len, round_id=round_id)
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            server.register_client_keys(idx, sign_pk, box_pk)
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx == idx:
+                    continue
+                peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        for i in range(n_clients):
+            for j in range(i + 1, n_clients):
+                kem_ct = clients[i].make_peer_kem_ciphertext(j)
+                clients[j].accept_peer_kem_ciphertext(i, kem_ct)
+
+        for client in clients:
+            client.build_shares()
+
+        self_shares = [[clients[i].export_self_share(j) for j in range(n_clients)] for i in range(n_clients)]
+        rec_shares = [[clients[i].export_recovery_share(j) for j in range(n_clients)] for i in range(n_clients)]
+
+        for recipient in range(n_clients):
+            for owner in range(n_clients):
+                clients[recipient].install_self_share(owner, self_shares[owner][recipient])
+                clients[recipient].install_recovery_share(owner, rec_shares[owner][recipient])
+
+        active_bits = (1 << n_clients) - 1
+        plain = np.arange(update_len, dtype=np.float32)
+        masked = clients[0].mask_update(plain.copy(), active_bits)
+
+        assert masked.shape == plain.shape
+        assert masked.dtype == np.float32
+        assert not np.allclose(masked, plain)
+
+    def test_client_state_round_trip(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x06" * 16
+
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+        public_keys = [client.get_public_keys() for client in clients]
+
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx == idx:
+                    continue
+                peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        for i in range(n_clients):
+            for j in range(i + 1, n_clients):
+                kem_ct = clients[i].make_peer_kem_ciphertext(j)
+                clients[j].accept_peer_kem_ciphertext(i, kem_ct)
+
+        clients[0].build_shares()
+        restored = SecAggClientState.import_state(clients[0].export_state())
+
+        for recipient in range(n_clients):
+            restored.install_self_share(recipient, clients[0].export_self_share(recipient))
+            restored.install_recovery_share(recipient, clients[0].export_recovery_share(recipient))
+
+        active_bits = (1 << n_clients) - 1
+        plain = np.arange(update_len, dtype=np.float32)
+        masked = restored.mask_update(plain.copy(), active_bits)
+
+        assert masked.shape == plain.shape
+        assert masked.dtype == np.float32
+        assert not np.allclose(masked, plain)
+
+    def test_server_accepts_recovery_reveal_shares(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x07" * 16
+
+        server = SecAggServerState(n_clients=n_clients, update_len=update_len, round_id=round_id)
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            server.register_client_keys(idx, sign_pk, box_pk)
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx == idx:
+                    continue
+                peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        for i in range(n_clients):
+            for j in range(i + 1, n_clients):
+                kem_ct = clients[i].make_peer_kem_ciphertext(j)
+                clients[j].accept_peer_kem_ciphertext(i, kem_ct)
+
+        for client in clients:
+            client.build_shares()
+
+        recovery_share = clients[0].export_recovery_share(7)
+        server.install_recovery_share(7, recovery_share)

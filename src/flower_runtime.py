@@ -10,8 +10,25 @@ from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_sc
 from sklearn.utils.class_weight import compute_class_weight
 
 from utils.model import TorchCNNClassifier, TorchLSTMClassifier, TorchMLPClassifier
-from src.aggregation._serialization import decode_arrays, encode_arrays
+from src.aggregation._serialization import (
+    decode_arrays,
+    decode_indexed_blobs,
+    decode_int_list,
+    encode_arrays,
+    encode_indexed_blobs,
+)
 from src.device_profiles import DeviceProfile
+
+try:
+    from SecAgg.python_bindings.secagg_ctypes import (
+        SECAGG_BOX_PK_LEN,
+        SECAGG_SIGN_PK_LEN,
+        SecAggClientState,
+    )
+except Exception:  # pragma: no cover - optional native dependency
+    SecAggClientState = None
+    SECAGG_SIGN_PK_LEN = 0
+    SECAGG_BOX_PK_LEN = 0
 
 
 def build_model(model_type: str, model_cfg: dict[str, Any], input_dim: int, num_classes: int):
@@ -83,6 +100,22 @@ def set_model_parameters(model, parameters: list[np.ndarray]) -> None:
     model.model.load_state_dict(new_state, strict=True)
     model.model.to(model.device)
     model.is_fitted = True
+
+
+def flatten_parameters(parameters: list[np.ndarray]) -> tuple[np.ndarray, list[tuple[Any, Any]]]:
+    shapes = [(p.shape, p.dtype) for p in parameters]
+    flat = np.concatenate([p.astype(np.float32, copy=False).ravel() for p in parameters])
+    return np.ascontiguousarray(flat, dtype=np.float32), shapes
+
+
+def unflatten_parameters(flat: np.ndarray, shapes: list[tuple[Any, Any]]) -> list[np.ndarray]:
+    restored: list[np.ndarray] = []
+    offset = 0
+    for shape, dtype in shapes:
+        n = int(np.prod(shape)) if shape else 1
+        restored.append(flat[offset: offset + n].reshape(shape).astype(dtype))
+        offset += n
+    return restored
 
 
 def scale_class_weights(raw_weights: np.ndarray, power: float, clip_max: float | None) -> np.ndarray:
@@ -219,6 +252,10 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 f"[client {self.cid} | {self.profile.name}] simulated dropout: device unavailable this round"
             )
 
+        secagg_phase = str(config.get("secagg_phase", "")).strip().lower()
+        if secagg_phase:
+            return self._fit_secagg(parameters, config, heterogeneity_on)
+
         set_model_parameters(self.model, parameters)
 
         x_fit, y_fit = ensure_min_samples_per_present_class(
@@ -311,6 +348,206 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 **extra_metrics,
             },
         )
+
+    def _fit_secagg(self, parameters: list[np.ndarray], config: dict[str, Any], heterogeneity_on: bool):
+        if SecAggClientState is None:
+            raise RuntimeError("SecAgg client bindings are unavailable")
+
+        phase = str(config.get("secagg_phase", "")).lower()
+        logical_round = int(config["secagg_logical_round"])
+        round_id = bytes(config["secagg_round_id"])
+        if bool(config.get("secagg_skip", False)):
+            return parameters, len(self.y_client), {"client_id": float(self.cid)}
+        state_blob = config.get("secagg_client_state", b"")
+        state = None if not isinstance(state_blob, bytes) or not state_blob else SecAggClientState.import_state(state_blob)
+
+        def _metric_bundle(
+            *,
+            control_up: int = 0,
+            control_down: int = 0,
+            state_up: int = 0,
+            state_down: int = 0,
+        ) -> dict[str, Any]:
+            return {
+                "client_id": float(self.cid),
+                "secagg_phase": phase,
+                "secagg_control_uplink_bytes": float(control_up),
+                "secagg_control_downlink_bytes": float(control_down),
+                "secagg_state_uplink_bytes": float(state_up),
+                "secagg_state_downlink_bytes": float(state_down),
+            }
+
+        if phase == "collect_keys":
+            state = SecAggClientState(
+                client_id=int(self.cid),
+                n_clients=int(self.config["num_clients"]),
+                update_len=sum(int(np.prod(p.shape)) for p in parameters),
+                round_id=round_id,
+            )
+            sign_pk, box_pk = state.get_public_keys()
+            state_out = state.export_state()
+            return parameters, len(self.y_client), {
+                "secagg_sign_pk": sign_pk,
+                "secagg_box_pk": box_pk,
+                "secagg_client_state": state_out,
+                **_metric_bundle(
+                    control_up=len(sign_pk) + len(box_pk),
+                    state_up=len(state_out),
+                ),
+            }
+
+        if state is None:
+            raise RuntimeError(f"missing SecAgg state for client={self.cid} logical_round={logical_round}")
+
+        if phase == "collect_kems":
+            peer_keys_blob = config.get("secagg_peer_public_keys", b"")
+            for peer_id, payload in decode_indexed_blobs(peer_keys_blob):
+                sign_pk = payload[:SECAGG_SIGN_PK_LEN]
+                box_pk = payload[SECAGG_SIGN_PK_LEN: SECAGG_SIGN_PK_LEN + SECAGG_BOX_PK_LEN]
+                state.register_peer_keys(peer_id, sign_pk, box_pk)
+
+            peer_kems: list[tuple[int, bytes]] = []
+            for peer_id in range(int(self.config["num_clients"])):
+                if peer_id <= int(self.cid):
+                    continue
+                peer_kems.append((peer_id, state.make_peer_kem_ciphertext(peer_id)))
+
+            peer_kems_blob = encode_indexed_blobs(peer_kems)
+            state_out = state.export_state()
+            return parameters, len(self.y_client), {
+                "secagg_peer_kems": peer_kems_blob,
+                "secagg_client_state": state_out,
+                **_metric_bundle(
+                    control_up=len(peer_kems_blob),
+                    control_down=len(peer_keys_blob),
+                    state_up=len(state_out),
+                    state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+                ),
+            }
+
+        if phase == "collect_shares":
+            inbound_peer_kems = config.get("secagg_inbound_peer_kems", b"")
+            for peer_id, kem_ct in decode_indexed_blobs(inbound_peer_kems):
+                state.accept_peer_kem_ciphertext(peer_id, kem_ct)
+            state.build_shares()
+            self_shares = [
+                (peer_id, state.export_self_share(peer_id))
+                for peer_id in range(int(self.config["num_clients"]))
+            ]
+            recovery_shares = [
+                (peer_id, state.export_recovery_share(peer_id))
+                for peer_id in range(int(self.config["num_clients"]))
+            ]
+            self_shares_blob = encode_indexed_blobs(self_shares)
+            recovery_shares_blob = encode_indexed_blobs(recovery_shares)
+            state_out = state.export_state()
+            return parameters, len(self.y_client), {
+                "secagg_self_shares": self_shares_blob,
+                "secagg_recovery_shares": recovery_shares_blob,
+                "secagg_client_state": state_out,
+                **_metric_bundle(
+                    control_up=len(self_shares_blob) + len(recovery_shares_blob),
+                    control_down=len(inbound_peer_kems) if isinstance(inbound_peer_kems, bytes) else 0,
+                    state_up=len(state_out),
+                    state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+                ),
+            }
+
+        if phase == "collect_reveals":
+            self_targets_blob = config.get("secagg_self_reveal_targets", b"")
+            recovery_targets_blob = config.get("secagg_recovery_reveal_targets", b"")
+            self_reveals = [
+                (target_id, state.export_self_share(target_id))
+                for target_id in decode_int_list(self_targets_blob)
+            ]
+            recovery_reveals = [
+                (target_id, state.export_recovery_share(target_id))
+                for target_id in decode_int_list(recovery_targets_blob)
+            ]
+            self_reveals_blob = encode_indexed_blobs(self_reveals)
+            recovery_reveals_blob = encode_indexed_blobs(recovery_reveals)
+            return parameters, len(self.y_client), {
+                "secagg_self_reveals": self_reveals_blob,
+                "secagg_recovery_reveals": recovery_reveals_blob,
+                **_metric_bundle(
+                    control_up=len(self_reveals_blob) + len(recovery_reveals_blob),
+                    control_down=(
+                        (len(self_targets_blob) if isinstance(self_targets_blob, bytes) else 0)
+                        + (len(recovery_targets_blob) if isinstance(recovery_targets_blob, bytes) else 0)
+                    ),
+                    state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+                ),
+            }
+
+        if phase != "masked_fit":
+            raise RuntimeError(f"unknown SecAgg phase: {phase}")
+        inbound_self_shares = config.get("secagg_inbound_self_shares", b"")
+        inbound_recovery_shares = config.get("secagg_inbound_recovery_shares", b"")
+        for owner_id, share_data in decode_indexed_blobs(inbound_self_shares):
+            state.install_self_share(owner_id, share_data)
+        for owner_id, share_data in decode_indexed_blobs(inbound_recovery_shares):
+            state.install_recovery_share(owner_id, share_data)
+
+        set_model_parameters(self.model, parameters)
+        x_fit, y_fit = ensure_min_samples_per_present_class(
+            x_client=self.x_client,
+            y_client=self.y_client,
+            min_count=2,
+            random_state=int(self.config.get("random_state", 42)) + int(self.cid),
+        )
+
+        class_weights = None
+        if not bool(self.config["no_class_weights"]):
+            class_weights = compute_client_class_weights(
+                y_client=y_fit,
+                num_classes=self.num_classes,
+                power=float(self.config["class_weight_power"]),
+                clip_max=self.config["class_weight_clip_max"],
+            )
+
+        fit_summary = self.model.fit(x_fit, y_fit, class_weights=class_weights)
+        updated_params = get_model_parameters(self.model)
+
+        scale = float(config.get("secagg_weight_scale", 1.0))
+        scaled_params = [np.asarray(p, dtype=np.float32) * scale for p in updated_params]
+        flat, shapes = flatten_parameters(scaled_params)
+        masked_flat = state.mask_update(flat, int(config.get("secagg_active_bits", 0)))
+        masked_params = unflatten_parameters(masked_flat, shapes)
+
+        resource_metrics: dict[str, Any] = {}
+        if heterogeneity_on and self.profile is not None:
+            param_bytes = self._param_bytes(masked_params)
+            compute_s = self.profile.simulated_compute_time(
+                num_epochs=int(self.config.get("local_epochs", 1)),
+                num_samples=len(y_fit),
+            )
+            upload_s = self.profile.simulated_upload_time(param_bytes)
+            energy_mj = self.profile.energy_consumed_mj(compute_s, upload_s)
+            time.sleep(min((compute_s + upload_s) / 1000.0, 0.5))
+            resource_metrics = {
+                "device_profile": float(list(["ultra_low", "low", "medium", "high", "edge_server"]).index(self.profile.name)),
+                "simulated_compute_s": round(compute_s, 4),
+                "simulated_upload_s": round(upload_s, 4),
+                "simulated_total_delay_s": round(compute_s + upload_s, 4),
+                "energy_mj": round(energy_mj, 4),
+                "effective_batch_size": float(self.model.batch_size),
+            }
+
+        state_out = state.export_state()
+        return masked_params, len(y_fit), {
+            "best_val_loss": float(fit_summary["best_val_loss"]),
+            "best_epoch": float(fit_summary["best_epoch"]),
+            "secagg_client_state": state_out,
+            **_metric_bundle(
+                control_down=(
+                    (len(inbound_self_shares) if isinstance(inbound_self_shares, bytes) else 0)
+                    + (len(inbound_recovery_shares) if isinstance(inbound_recovery_shares, bytes) else 0)
+                ),
+                state_up=len(state_out),
+                state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+            ),
+            **resource_metrics,
+        }
 
     def evaluate(self, parameters: list[np.ndarray], _config: dict[str, Any]):
         set_model_parameters(self.model, parameters)

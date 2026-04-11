@@ -20,6 +20,9 @@ from typing import Optional
 
 import numpy as np
 
+SECAGG_SIGN_PK_LEN = 1952
+SECAGG_BOX_PK_LEN = 1184
+
 
 # ── Locate the shared library ──────────────────────────────────────────────────
 
@@ -64,6 +67,160 @@ if _LIB_PATH is not None:
         # int secagg_sim_crypto_init(void)
         _lib.secagg_sim_crypto_init.argtypes = []
         _lib.secagg_sim_crypto_init.restype  = ctypes.c_int
+
+        _lib.secagg_buffer_free.argtypes = [ctypes.c_void_p]
+        _lib.secagg_buffer_free.restype = None
+
+        _lib.secagg_client_new.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+        ]
+        _lib.secagg_client_new.restype = ctypes.c_void_p
+
+        _lib.secagg_client_free.argtypes = [ctypes.c_void_p]
+        _lib.secagg_client_free.restype = None
+
+        _lib.secagg_client_get_public_keys.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_get_public_keys.restype = ctypes.c_int
+
+        _lib.secagg_client_register_peer_keys.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_register_peer_keys.restype = ctypes.c_int
+
+        _lib.secagg_client_make_peer_kem_ciphertext.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _lib.secagg_client_make_peer_kem_ciphertext.restype = ctypes.c_int
+
+        _lib.secagg_client_accept_peer_kem_ciphertext.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_accept_peer_kem_ciphertext.restype = ctypes.c_int
+
+        _lib.secagg_client_build_shares.argtypes = [ctypes.c_void_p]
+        _lib.secagg_client_build_shares.restype = ctypes.c_int
+
+        for fn_name in ("secagg_client_export_self_share", "secagg_client_export_recovery_share"):
+            fn = getattr(_lib, fn_name)
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_uint32),
+            ]
+            fn.restype = ctypes.c_int
+
+        for fn_name in ("secagg_client_install_self_share", "secagg_client_install_recovery_share"):
+            fn = getattr(_lib, fn_name)
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.c_uint32,
+            ]
+            fn.restype = ctypes.c_int
+
+        _lib.secagg_client_mask_update.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_mask_update.restype = ctypes.c_int
+
+        _lib.secagg_client_export_state.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _lib.secagg_client_export_state.restype = ctypes.c_int
+
+        _lib.secagg_client_import_state.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_import_state.restype = ctypes.c_void_p
+
+        _lib.secagg_server_new.argtypes = [
+            ctypes.c_int,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+        ]
+        _lib.secagg_server_new.restype = ctypes.c_void_p
+
+        _lib.secagg_server_free.argtypes = [ctypes.c_void_p]
+        _lib.secagg_server_free.restype = None
+
+        _lib.secagg_server_get_public_key.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_server_get_public_key.restype = ctypes.c_int
+
+        _lib.secagg_server_register_client_keys.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_server_register_client_keys.restype = ctypes.c_int
+
+        _lib.secagg_server_accumulate_masked_update.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+        ]
+        _lib.secagg_server_accumulate_masked_update.restype = ctypes.c_int
+
+        _lib.secagg_server_finalize_round.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.c_int,
+        ]
+        _lib.secagg_server_finalize_round.restype = ctypes.c_int
+
+        _lib.secagg_server_install_self_share.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_server_install_self_share.restype = ctypes.c_int
+
+        _lib.secagg_server_install_recovery_share.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_server_install_recovery_share.restype = ctypes.c_int
+
+        _lib.secagg_server_recover_aggregate.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+        ]
+        _lib.secagg_server_recover_aggregate.restype = ctypes.c_int
 
         # secagg_sim_t *secagg_sim_new(int, uint32_t, const uint8_t *)
         _lib.secagg_sim_new.argtypes = [
@@ -129,6 +286,33 @@ def _last_error() -> str:
     return msg.decode("utf-8", errors="replace") if msg else "(no error)"
 
 
+def _require_lib() -> None:
+    if _lib is None:
+        raise RuntimeError(
+            "SecAgg C library not found. Build it first:\n"
+            "  cd SecAgg\n"
+            "  cmake -B build\n"
+            "  cmake --build build\n"
+            f"Searched: {_LIB_PATH}"
+        )
+
+
+def _copy_out_buffer(ptr: ctypes.c_void_p, length: int) -> bytes:
+    try:
+        return ctypes.string_at(ptr, length)
+    finally:
+        _lib.secagg_buffer_free(ptr)
+
+
+def _as_u8_array(data: bytes):
+    return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+
+
+def _check_rc(rc: int, op: str) -> None:
+    if rc != 0:
+        raise RuntimeError(f"{op} failed (rc={rc}): {_last_error()}")
+
+
 # ── High-level Python wrapper ──────────────────────────────────────────────────
 
 class SecAggSimulator:
@@ -152,14 +336,7 @@ class SecAggSimulator:
     """
 
     def __init__(self, n_clients: int, update_len: int, round_id: bytes) -> None:
-        if _lib is None:
-            raise RuntimeError(
-                "SecAgg C library not found. Build it first:\n"
-                "  cd SecAgg\n"
-                "  cmake -B build\n"
-                "  cmake --build build\n"
-                f"Searched: {_LIB_PATH}"
-            )
+        _require_lib()
         if len(round_id) != 16:
             raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
 
@@ -244,4 +421,189 @@ class SecAggSimulator:
                 f"secagg_sim_recover failed (rc={rc}): {_last_error()}"
             )
         self._finalized = True
+        return result
+
+
+class SecAggClientState:
+    """Client-local SecAgg round state for real protocol integration."""
+
+    def __init__(self, client_id: int, n_clients: int, update_len: int, round_id: bytes) -> None:
+        _require_lib()
+        if len(round_id) != 16:
+            raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
+        self.client_id = client_id
+        self.n_clients = n_clients
+        self.update_len = update_len
+        self._handle = _lib.secagg_client_new(client_id, n_clients, update_len, round_id)
+        if self._handle is None:
+            raise RuntimeError(f"secagg_client_new failed: {_last_error()}")
+
+    @classmethod
+    def import_state(cls, state_data: bytes) -> "SecAggClientState":
+        _require_lib()
+        obj = cls.__new__(cls)
+        obj.client_id = -1
+        obj.n_clients = 0
+        obj.update_len = 0
+        obj._handle = _lib.secagg_client_import_state(_as_u8_array(state_data), len(state_data))
+        if obj._handle is None:
+            raise RuntimeError(f"secagg_client_import_state failed: {_last_error()}")
+        return obj
+
+    def __del__(self) -> None:
+        h = getattr(self, "_handle", None)
+        if h is not None and _lib is not None:
+            _lib.secagg_client_free(h)
+            self._handle = None
+
+    def get_public_keys(self) -> tuple[bytes, bytes]:
+        sign_pk = (ctypes.c_uint8 * SECAGG_SIGN_PK_LEN)()
+        box_pk = (ctypes.c_uint8 * SECAGG_BOX_PK_LEN)()
+        rc = _lib.secagg_client_get_public_keys(
+            self._handle, sign_pk, SECAGG_SIGN_PK_LEN, box_pk, SECAGG_BOX_PK_LEN
+        )
+        _check_rc(rc, "secagg_client_get_public_keys")
+        return bytes(sign_pk), bytes(box_pk)
+
+    def register_peer_keys(self, peer_id: int, sign_pk: bytes, box_pk: bytes) -> None:
+        rc = _lib.secagg_client_register_peer_keys(
+            self._handle,
+            peer_id,
+            _as_u8_array(sign_pk),
+            len(sign_pk),
+            _as_u8_array(box_pk),
+            len(box_pk),
+        )
+        _check_rc(rc, f"secagg_client_register_peer_keys(peer={peer_id})")
+
+    def make_peer_kem_ciphertext(self, peer_id: int) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_make_peer_kem_ciphertext(self._handle, peer_id, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, f"secagg_client_make_peer_kem_ciphertext(peer={peer_id})")
+        return _copy_out_buffer(ptr, length.value)
+
+    def accept_peer_kem_ciphertext(self, peer_id: int, kem_ct: bytes) -> None:
+        rc = _lib.secagg_client_accept_peer_kem_ciphertext(
+            self._handle, peer_id, _as_u8_array(kem_ct), len(kem_ct)
+        )
+        _check_rc(rc, f"secagg_client_accept_peer_kem_ciphertext(peer={peer_id})")
+
+    def build_shares(self) -> None:
+        _check_rc(_lib.secagg_client_build_shares(self._handle), "secagg_client_build_shares")
+
+    def export_self_share(self, recipient_id: int) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_export_self_share(self._handle, recipient_id, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, f"secagg_client_export_self_share(recipient={recipient_id})")
+        return _copy_out_buffer(ptr, length.value)
+
+    def export_recovery_share(self, recipient_id: int) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_export_recovery_share(self._handle, recipient_id, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, f"secagg_client_export_recovery_share(recipient={recipient_id})")
+        return _copy_out_buffer(ptr, length.value)
+
+    def install_self_share(self, owner_id: int, share_data: bytes) -> None:
+        rc = _lib.secagg_client_install_self_share(
+            self._handle, owner_id, _as_u8_array(share_data), len(share_data)
+        )
+        _check_rc(rc, f"secagg_client_install_self_share(owner={owner_id})")
+
+    def install_recovery_share(self, owner_id: int, share_data: bytes) -> None:
+        rc = _lib.secagg_client_install_recovery_share(
+            self._handle, owner_id, _as_u8_array(share_data), len(share_data)
+        )
+        _check_rc(rc, f"secagg_client_install_recovery_share(owner={owner_id})")
+
+    def mask_update(self, update: np.ndarray, active_bits: int) -> np.ndarray:
+        if update.dtype == np.float32 and update.flags["C_CONTIGUOUS"]:
+            buf = update
+        else:
+            buf = np.ascontiguousarray(update, dtype=np.float32)
+        rc = _lib.secagg_client_mask_update(
+            self._handle,
+            buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+            active_bits,
+        )
+        _check_rc(rc, "secagg_client_mask_update")
+        return buf
+
+    def export_state(self) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_export_state(self._handle, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, "secagg_client_export_state")
+        return _copy_out_buffer(ptr, length.value)
+
+
+class SecAggServerState:
+    """Server-local SecAgg round state for real protocol integration."""
+
+    def __init__(self, n_clients: int, update_len: int, round_id: bytes) -> None:
+        _require_lib()
+        if len(round_id) != 16:
+            raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
+        self._handle = _lib.secagg_server_new(n_clients, update_len, round_id)
+        if self._handle is None:
+            raise RuntimeError(f"secagg_server_new failed: {_last_error()}")
+
+    def __del__(self) -> None:
+        h = getattr(self, "_handle", None)
+        if h is not None and _lib is not None:
+            _lib.secagg_server_free(h)
+            self._handle = None
+
+    def get_public_key(self) -> bytes:
+        box_pk = (ctypes.c_uint8 * SECAGG_BOX_PK_LEN)()
+        rc = _lib.secagg_server_get_public_key(self._handle, box_pk, SECAGG_BOX_PK_LEN)
+        _check_rc(rc, "secagg_server_get_public_key")
+        return bytes(box_pk)
+
+    def register_client_keys(self, client_id: int, sign_pk: bytes, box_pk: bytes) -> None:
+        rc = _lib.secagg_server_register_client_keys(
+            self._handle,
+            client_id,
+            _as_u8_array(sign_pk),
+            len(sign_pk),
+            _as_u8_array(box_pk),
+            len(box_pk),
+        )
+        _check_rc(rc, f"secagg_server_register_client_keys(client={client_id})")
+
+    def accumulate_masked_update(self, update: np.ndarray) -> None:
+        if update.dtype == np.float32 and update.flags["C_CONTIGUOUS"]:
+            buf = update
+        else:
+            buf = np.ascontiguousarray(update, dtype=np.float32)
+        rc = _lib.secagg_server_accumulate_masked_update(
+            self._handle, buf.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+        )
+        _check_rc(rc, "secagg_server_accumulate_masked_update")
+
+    def finalize_round(self, received_ids: list[int]) -> None:
+        arr = (ctypes.c_int * len(received_ids))(*received_ids)
+        rc = _lib.secagg_server_finalize_round(self._handle, arr, len(received_ids))
+        _check_rc(rc, "secagg_server_finalize_round")
+
+    def install_self_share(self, target_id: int, share_data: bytes) -> None:
+        rc = _lib.secagg_server_install_self_share(
+            self._handle, target_id, _as_u8_array(share_data), len(share_data)
+        )
+        _check_rc(rc, f"secagg_server_install_self_share(target={target_id})")
+
+    def install_recovery_share(self, target_id: int, share_data: bytes) -> None:
+        rc = _lib.secagg_server_install_recovery_share(
+            self._handle, target_id, _as_u8_array(share_data), len(share_data)
+        )
+        _check_rc(rc, f"secagg_server_install_recovery_share(target={target_id})")
+
+    def recover_aggregate(self, update_len: int) -> np.ndarray:
+        result = np.zeros(update_len, dtype=np.float32)
+        rc = _lib.secagg_server_recover_aggregate(
+            self._handle, result.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+        )
+        _check_rc(rc, "secagg_server_recover_aggregate")
         return result
