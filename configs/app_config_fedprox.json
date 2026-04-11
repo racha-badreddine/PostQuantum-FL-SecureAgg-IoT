@@ -27,6 +27,7 @@
   "dropout": 0.3,
   "fraction_fit": 1.0,
   "fraction_evaluate": 1.0,
+  "secagg_refresh_interval": 10,
   "device_heterogeneity": true,
   "simulate_dropout": false,
   "device_distribution": [["ultra_low", 0.35], ["low", 0.45], ["medium", 0.2]],

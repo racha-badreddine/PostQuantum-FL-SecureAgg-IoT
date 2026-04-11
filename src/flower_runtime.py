@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import os
 import time
 from typing import Any
 
@@ -14,6 +16,10 @@ from src.aggregation._serialization import (
     decode_arrays,
     decode_indexed_blobs,
     decode_int_list,
+    encode_control_bool,
+    encode_control_float,
+    encode_control_int,
+    encode_control_signable,
     encode_arrays,
     encode_indexed_blobs,
 )
@@ -24,11 +30,13 @@ try:
         SECAGG_BOX_PK_LEN,
         SECAGG_SIGN_PK_LEN,
         SecAggClientState,
+        verify_message,
     )
 except Exception:  # pragma: no cover - optional native dependency
     SecAggClientState = None
     SECAGG_SIGN_PK_LEN = 0
     SECAGG_BOX_PK_LEN = 0
+    verify_message = None
 
 
 def build_model(model_type: str, model_cfg: dict[str, Any], input_dim: int, num_classes: int):
@@ -195,6 +203,31 @@ def resolve_client_index(client_ref: Any, num_clients: int) -> int:
     return node_id % num_clients
 
 
+def _server_control_fields_from_config(config: dict[str, Any]) -> list[tuple[str, bytes]]:
+    fields: list[tuple[str, bytes]] = [
+        ("secagg_refresh_round", encode_control_bool(bool(config.get("secagg_refresh_round", False)))),
+        ("secagg_refresh_interval", encode_control_int(int(config.get("secagg_refresh_interval", 0)))),
+        ("secagg_skip", encode_control_bool(bool(config.get("secagg_skip", False)))),
+    ]
+    if isinstance(config.get("secagg_peer_public_keys"), bytes):
+        fields.append(("secagg_peer_public_keys", config["secagg_peer_public_keys"]))
+    if isinstance(config.get("secagg_inbound_peer_kems"), bytes):
+        fields.append(("secagg_inbound_peer_kems", config["secagg_inbound_peer_kems"]))
+    if isinstance(config.get("secagg_inbound_self_shares"), bytes):
+        fields.append(("secagg_inbound_self_shares", config["secagg_inbound_self_shares"]))
+    if isinstance(config.get("secagg_inbound_recovery_shares"), bytes):
+        fields.append(("secagg_inbound_recovery_shares", config["secagg_inbound_recovery_shares"]))
+    if "secagg_active_bits" in config:
+        fields.append(("secagg_active_bits", encode_control_int(int(config["secagg_active_bits"]))))
+    if "secagg_weight_scale" in config:
+        fields.append(("secagg_weight_scale", encode_control_float(float(config["secagg_weight_scale"]))))
+    if isinstance(config.get("secagg_self_reveal_targets"), bytes):
+        fields.append(("secagg_self_reveal_targets", config["secagg_self_reveal_targets"]))
+    if isinstance(config.get("secagg_recovery_reveal_targets"), bytes):
+        fields.append(("secagg_recovery_reveal_targets", config["secagg_recovery_reveal_targets"]))
+    return fields
+
+
 class TorchFlowerClient(fl.client.NumPyClient):
     def __init__(
         self,
@@ -356,6 +389,25 @@ class TorchFlowerClient(fl.client.NumPyClient):
         phase = str(config.get("secagg_phase", "")).lower()
         logical_round = int(config["secagg_logical_round"])
         round_id = bytes(config["secagg_round_id"])
+        server_auth_sig = config.get("secagg_server_auth_sig", b"")
+        if verify_message is not None and isinstance(server_auth_sig, bytes) and server_auth_sig:
+            server_auth_pk_b64 = os.environ.get("SECAGG_SERVER_AUTH_PK_B64", "").strip()
+            if not server_auth_pk_b64:
+                raise RuntimeError("missing pinned server auth public key")
+            try:
+                server_auth_pk = base64.b64decode(server_auth_pk_b64, validate=True)
+            except Exception as exc:
+                raise RuntimeError(f"invalid pinned server auth public key: {exc}") from exc
+            signable = encode_control_signable(
+                phase=phase,
+                logical_round=logical_round,
+                client_id=0,
+                fields=_server_control_fields_from_config(config),
+            )
+            if not verify_message(signable, server_auth_sig, server_auth_pk):
+                raise RuntimeError(
+                    f"server auth verification failed for client={self.cid} logical_round={logical_round} phase={phase}"
+                )
         if bool(config.get("secagg_skip", False)):
             return parameters, len(self.y_client), {"client_id": float(self.cid)}
         state_blob = config.get("secagg_client_state", b"")
@@ -420,7 +472,17 @@ class TorchFlowerClient(fl.client.NumPyClient):
             }
 
         if state is None:
-            raise RuntimeError(f"missing SecAgg state for client={self.cid} logical_round={logical_round}")
+            if phase == "collect_kems" and isinstance(identity_blob, bytes) and bool(identity_blob):
+                update_len = sum(int(np.prod(p.shape)) for p in parameters)
+                state = SecAggClientState.from_identity(
+                    client_id=int(self.cid),
+                    n_clients=int(self.config["num_clients"]),
+                    update_len=update_len,
+                    round_id=round_id,
+                    identity_data=identity_blob,
+                )
+            else:
+                raise RuntimeError(f"missing SecAgg state for client={self.cid} logical_round={logical_round}")
 
         if phase == "collect_kems":
             phase_t0 = time.perf_counter()

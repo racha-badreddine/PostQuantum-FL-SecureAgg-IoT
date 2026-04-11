@@ -108,3 +108,38 @@ def decode_int_list(data: bytes) -> list[int]:
         return []
     values = struct.unpack_from(f"<{count}I", data, offset)
     return [int(v) for v in values]
+
+
+def encode_control_signable(
+    *,
+    phase: str,
+    logical_round: int,
+    client_id: int,
+    fields: list[tuple[str, bytes]],
+) -> bytes:
+    phase_b = phase.encode("utf-8")
+    parts: list[bytes] = [
+        struct.pack("<B", len(phase_b)),
+        phase_b,
+        struct.pack("<II", int(logical_round), int(client_id)),
+        struct.pack("<I", len(fields)),
+    ]
+    for key, value in fields:
+        key_b = key.encode("utf-8")
+        parts.append(struct.pack("<H", len(key_b)))
+        parts.append(key_b)
+        parts.append(struct.pack("<I", len(value)))
+        parts.append(value)
+    return b"".join(parts)
+
+
+def encode_control_int(value: int) -> bytes:
+    return struct.pack("<q", int(value))
+
+
+def encode_control_float(value: float) -> bytes:
+    return struct.pack("<d", float(value))
+
+
+def encode_control_bool(value: bool) -> bytes:
+    return b"\x01" if value else b"\x00"

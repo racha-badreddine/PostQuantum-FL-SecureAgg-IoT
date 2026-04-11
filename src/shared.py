@@ -272,6 +272,7 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"run_log_path": None,
 		"fraction_fit": 1.0,
 		"fraction_evaluate": 1.0,
+		"secagg_refresh_interval": 10,
 		"device": "auto",
 		"use_gpu": True,
 		"gpu_id": 0,
@@ -310,6 +311,8 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		raise ValueError("sample_size_auto_max must be > 0 when provided")
 	if float(cfg["test_size"]) <= 0 or float(cfg["test_size"]) >= 1:
 		raise ValueError("test_size must be between 0 and 1")
+	if int(cfg.get("secagg_refresh_interval", 10)) <= 0:
+		raise ValueError("secagg_refresh_interval must be > 0")
 	if cfg["run_log_path"] is None:
 		cfg["run_log_path"] = default_run_log_path(str(cfg["artifact_path"]))
 	if isinstance(cfg["drop_columns"], str):
@@ -484,8 +487,6 @@ def evaluate_global_model(
 	improved = metrics["accuracy"] > best_so_far
 	display_round = int(server_round)
 	display_total = int(state.config["num_rounds"])
-	if str(state.config.get("aggregation", "fedavg")).lower() == "secagg":
-		display_round = ((int(server_round) - 1) // 5) + 1
 	print(
 		f"[round {display_round:03d}/{display_total:03d}] "
 		f"acc={metrics['accuracy']:.4f} bal_acc={metrics['balanced_accuracy']:.4f} "

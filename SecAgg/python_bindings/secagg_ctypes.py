@@ -21,6 +21,8 @@ from typing import Optional
 import numpy as np
 
 SECAGG_SIGN_PK_LEN = 1952
+SECAGG_SIGN_SK_LEN = 4032
+SECAGG_SIG_LEN = 3309
 SECAGG_BOX_PK_LEN = 1184
 
 
@@ -67,6 +69,34 @@ if _LIB_PATH is not None:
         # int secagg_sim_crypto_init(void)
         _lib.secagg_sim_crypto_init.argtypes = []
         _lib.secagg_sim_crypto_init.restype  = ctypes.c_int
+
+        _lib.secagg_sign_keygen.argtypes = [
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _lib.secagg_sign_keygen.restype = ctypes.c_int
+
+        _lib.secagg_sign_message.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _lib.secagg_sign_message.restype = ctypes.c_int
+
+        _lib.secagg_verify_message.argtypes = [
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_verify_message.restype = ctypes.c_int
 
         _lib.secagg_buffer_free.argtypes = [ctypes.c_void_p]
         _lib.secagg_buffer_free.restype = None
@@ -328,6 +358,53 @@ def _as_u8_array(data: bytes):
 def _check_rc(rc: int, op: str) -> None:
     if rc != 0:
         raise RuntimeError(f"{op} failed (rc={rc}): {_last_error()}")
+
+
+def sign_keygen() -> tuple[bytes, bytes]:
+    _require_lib()
+    pk_ptr = ctypes.c_void_p()
+    pk_len = ctypes.c_uint32()
+    sk_ptr = ctypes.c_void_p()
+    sk_len = ctypes.c_uint32()
+    rc = _lib.secagg_sign_keygen(
+        ctypes.byref(pk_ptr),
+        ctypes.byref(pk_len),
+        ctypes.byref(sk_ptr),
+        ctypes.byref(sk_len),
+    )
+    _check_rc(rc, "secagg_sign_keygen")
+    pk = _copy_out_buffer(pk_ptr, pk_len.value)
+    sk = _copy_out_buffer(sk_ptr, sk_len.value)
+    return pk, sk
+
+
+def sign_message(message: bytes, sign_sk: bytes) -> bytes:
+    _require_lib()
+    sig_ptr = ctypes.c_void_p()
+    sig_len = ctypes.c_uint32()
+    rc = _lib.secagg_sign_message(
+        _as_u8_array(message),
+        len(message),
+        _as_u8_array(sign_sk),
+        len(sign_sk),
+        ctypes.byref(sig_ptr),
+        ctypes.byref(sig_len),
+    )
+    _check_rc(rc, "secagg_sign_message")
+    return _copy_out_buffer(sig_ptr, sig_len.value)
+
+
+def verify_message(message: bytes, signature: bytes, sign_pk: bytes) -> bool:
+    _require_lib()
+    rc = _lib.secagg_verify_message(
+        _as_u8_array(message),
+        len(message),
+        _as_u8_array(signature),
+        len(signature),
+        _as_u8_array(sign_pk),
+        len(sign_pk),
+    )
+    return rc == 0
 
 
 # ── High-level Python wrapper ──────────────────────────────────────────────────

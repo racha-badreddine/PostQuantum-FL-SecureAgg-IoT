@@ -44,6 +44,8 @@ def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = N
             n_clients=int(cfg["num_clients"]),
             client_example_counts=counts,
             workflow_mode=True,
+            refresh_interval=int(cfg.get("secagg_refresh_interval", 10)),
+            num_logical_rounds=int(cfg["num_rounds"]),
         )
     raise ValueError(f"Unknown aggregation method: '{method}'")
 
@@ -289,7 +291,12 @@ def server_fn(context: Context) -> ServerAppComponents:
     def evaluate_fn(server_round: int, parameters: list[Any], _config: dict[str, Any]):
         if isinstance(aggregator, SecAggAggregator) and not aggregator.is_model_update_round(server_round):
             return None
-        return shared.evaluate_global_model(server_round=server_round, parameters=parameters, state=state)
+        display_round = (
+            aggregator.logical_round(server_round)
+            if isinstance(aggregator, SecAggAggregator) and server_round > 0
+            else server_round
+        )
+        return shared.evaluate_global_model(server_round=display_round, parameters=parameters, state=state)
 
     strategy = AggregatingFedAvg(
         aggregator=aggregator,
@@ -305,7 +312,7 @@ def server_fn(context: Context) -> ServerAppComponents:
     )
     total_rounds = int(cfg["num_rounds"])
     if isinstance(aggregator, SecAggAggregator):
-        total_rounds *= 5
+        total_rounds = aggregator.total_server_rounds(total_rounds)
     server_config = ServerConfig(num_rounds=total_rounds)
     return ServerAppComponents(strategy=strategy, config=server_config)
 

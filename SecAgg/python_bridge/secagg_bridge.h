@@ -54,6 +54,32 @@ typedef struct secagg_sim secagg_sim_t;
  */
 SECAGG_API int secagg_sim_crypto_init(void);
 
+/* Generic ML-DSA helpers used to authenticate server control traffic. */
+SECAGG_API int secagg_sign_keygen(
+    uint8_t  **sign_pk_out,
+    uint32_t  *sign_pk_len_out,
+    uint8_t  **sign_sk_out,
+    uint32_t  *sign_sk_len_out
+);
+
+SECAGG_API int secagg_sign_message(
+    const uint8_t *msg,
+    uint32_t       msg_len,
+    const uint8_t *sign_sk,
+    uint32_t       sign_sk_len,
+    uint8_t      **sig_out,
+    uint32_t      *sig_len_out
+);
+
+SECAGG_API int secagg_verify_message(
+    const uint8_t *msg,
+    uint32_t       msg_len,
+    const uint8_t *signature,
+    uint32_t       sig_len,
+    const uint8_t *sign_pk,
+    uint32_t       sign_pk_len
+);
+
 /* ── Client handle API ───────────────────────────────────────────── */
 
 SECAGG_API secagg_client_handle_t *secagg_client_new(

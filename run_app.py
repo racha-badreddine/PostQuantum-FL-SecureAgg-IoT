@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import subprocess
 import sys
@@ -10,6 +11,20 @@ import flwr as fl
 from src.client_app import app as client_app
 from src.server_app import app as server_app
 from src import shared
+
+
+def ensure_secagg_server_auth_material() -> None:
+	if os.environ.get("SECAGG_SERVER_AUTH_PK_B64") and os.environ.get("SECAGG_SERVER_AUTH_SK_B64"):
+		return
+	try:
+		from SecAgg.python_bindings.secagg_ctypes import is_available, sign_keygen
+	except Exception:
+		return
+	if not is_available():
+		return
+	sign_pk, sign_sk = sign_keygen()
+	os.environ["SECAGG_SERVER_AUTH_PK_B64"] = base64.b64encode(sign_pk).decode("ascii")
+	os.environ["SECAGG_SERVER_AUTH_SK_B64"] = base64.b64encode(sign_sk).decode("ascii")
 
 
 def parse_args() -> argparse.Namespace:
@@ -57,6 +72,8 @@ def main() -> None:
 	os.environ["FLOWER_APP_CONFIG_PATH"] = str(shared.resolve_config_path(args.config))
 	state = shared.get_or_prepare_state(args.config)
 	cfg = state.config
+	if str(cfg.get("aggregation", "")).lower() == "secagg":
+		ensure_secagg_server_auth_material()
 	print(
 		f"Starting Flower App simulation | model={cfg['model_type']} | rounds={cfg['num_rounds']} | "
 		f"clients={cfg['num_clients']} | local_epochs={cfg['local_epochs']} | device={cfg['device']}",

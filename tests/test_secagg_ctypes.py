@@ -16,6 +16,9 @@ from SecAgg.python_bindings.secagg_ctypes import (
     is_available,
     _find_library,
     _last_error,
+    sign_keygen,
+    sign_message,
+    verify_message,
 )
 
 
@@ -322,3 +325,11 @@ class TestSecAggClientServerState:
 
         recovery_share = clients[0].export_recovery_share(7)
         server.install_recovery_share(7, recovery_share)
+
+    def test_generic_server_auth_signature_roundtrip(self):
+        message = b"server-control-payload"
+        sign_pk, sign_sk = sign_keygen()
+        signature = sign_message(message, sign_sk)
+
+        assert verify_message(message, signature, sign_pk) is True
+        assert verify_message(message + b"x", signature, sign_pk) is False

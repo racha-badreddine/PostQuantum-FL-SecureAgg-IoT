@@ -154,6 +154,36 @@ class TestRoundId:
         assert isinstance(_round_id(1), bytes)
 
 
+class TestSecAggScheduling:
+    def test_refresh_interval_reduces_total_server_rounds(self):
+        agg = SecAggAggregator(
+            n_clients=10,
+            workflow_mode=True,
+            refresh_interval=10,
+            num_logical_rounds=50,
+        )
+        assert agg.total_server_rounds(50) == 250
+
+    def test_non_refresh_round_skips_collect_keys(self):
+        agg = SecAggAggregator(
+            n_clients=10,
+            workflow_mode=True,
+            refresh_interval=10,
+            num_logical_rounds=12,
+        )
+        assert agg.phase_name(1) == "collect_keys"
+        assert agg.phase_name(2) == "collect_kems"
+        assert agg.phase_name(5) == "collect_reveals"
+        assert agg.logical_round(6) == 2
+        assert agg.phase_name(6) == "collect_keys"
+        assert agg.phase_name(7) == "collect_kems"
+        assert agg.phase_name(8) == "collect_shares"
+        assert agg.phase_name(9) == "masked_fit"
+        assert agg.phase_name(10) == "collect_reveals"
+        assert agg.logical_round(51) == 11
+        assert agg.phase_name(51) == "collect_keys"
+
+
 # ── SecAggAggregator fallback ──────────────────────────────────────────────────
 
 class TestSecAggAggregatorFallback:
@@ -382,6 +412,7 @@ class TestExperimentConfigs:
             "dropout",
             "fraction_fit",
             "fraction_evaluate",
+            "secagg_refresh_interval",
             "device_heterogeneity",
             "simulate_dropout",
             "no_class_weights",

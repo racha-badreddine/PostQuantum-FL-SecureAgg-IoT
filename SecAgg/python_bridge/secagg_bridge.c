@@ -16,6 +16,7 @@
 #include "../include/transport.h"
 #include "../include/secret_sharing.h"
 #include "../include/types.h"
+#include "../include/crypto.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -252,6 +253,82 @@ int secagg_sim_crypto_init(void) {
 
 void secagg_buffer_free(void *ptr) {
     if (ptr) free(ptr);
+}
+
+int secagg_sign_keygen(
+    uint8_t **sign_pk_out,
+    uint32_t *sign_pk_len_out,
+    uint8_t **sign_sk_out,
+    uint32_t *sign_sk_len_out
+) {
+    if (!sign_pk_out || !sign_pk_len_out || !sign_sk_out || !sign_sk_len_out) {
+        return SECAGG_ERR_PARAM;
+    }
+
+    uint8_t *pk = (uint8_t *)malloc(SECAGG_SIGN_PK_LEN);
+    uint8_t *sk = (uint8_t *)malloc(SECAGG_SIGN_SK_LEN);
+    if (!pk || !sk) {
+        if (pk) free(pk);
+        if (sk) free(sk);
+        return SECAGG_ERR_MEMORY;
+    }
+
+    size_t pk_len = SECAGG_SIGN_PK_LEN;
+    size_t sk_len = SECAGG_SIGN_SK_LEN;
+    int rc = dilithium_generate_keypair(pk, &pk_len, sk, &sk_len);
+    if (rc != 0) {
+        secagg_secure_zero(sk, SECAGG_SIGN_SK_LEN);
+        free(pk);
+        free(sk);
+        return SECAGG_ERR_CRYPTO;
+    }
+
+    *sign_pk_out = pk;
+    *sign_pk_len_out = (uint32_t)pk_len;
+    *sign_sk_out = sk;
+    *sign_sk_len_out = (uint32_t)sk_len;
+    return SECAGG_OK;
+}
+
+int secagg_sign_message(
+    const uint8_t *msg,
+    uint32_t msg_len,
+    const uint8_t *sign_sk,
+    uint32_t sign_sk_len,
+    uint8_t **sig_out,
+    uint32_t *sig_len_out
+) {
+    if (!msg || !sign_sk || !sig_out || !sig_len_out) return SECAGG_ERR_PARAM;
+    if (sign_sk_len != SECAGG_SIGN_SK_LEN) return SECAGG_ERR_PARAM;
+
+    uint8_t *sig = (uint8_t *)malloc(SECAGG_SIG_LEN);
+    if (!sig) return SECAGG_ERR_MEMORY;
+
+    size_t actual_sig_len = SECAGG_SIG_LEN;
+    int rc = dilithium_sign(msg, (size_t)msg_len, sign_sk, (size_t)sign_sk_len, sig, &actual_sig_len);
+    if (rc != 0) {
+        free(sig);
+        return SECAGG_ERR_CRYPTO;
+    }
+
+    *sig_out = sig;
+    *sig_len_out = (uint32_t)actual_sig_len;
+    return SECAGG_OK;
+}
+
+int secagg_verify_message(
+    const uint8_t *msg,
+    uint32_t msg_len,
+    const uint8_t *signature,
+    uint32_t sig_len,
+    const uint8_t *sign_pk,
+    uint32_t sign_pk_len
+) {
+    if (!msg || !signature || !sign_pk) return SECAGG_ERR_PARAM;
+    if (sign_pk_len != SECAGG_SIGN_PK_LEN || sig_len > SECAGG_SIG_LEN) return SECAGG_ERR_PARAM;
+    return dilithium_verify(msg, (size_t)msg_len, signature, (size_t)sig_len, sign_pk, (size_t)sign_pk_len) == 0
+        ? SECAGG_OK
+        : SECAGG_ERR_CRYPTO;
 }
 
 secagg_client_handle_t *secagg_client_new(

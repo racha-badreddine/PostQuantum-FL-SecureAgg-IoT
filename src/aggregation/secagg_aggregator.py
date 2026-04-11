@@ -39,7 +39,9 @@ back to plain weighted FedAvg for that round (with a printed warning).
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import os
 import struct
 from typing import Any
 
@@ -48,6 +50,10 @@ import numpy as np
 from src.aggregation._serialization import (
     decode_indexed_blobs,
     decode_int_list,
+    encode_control_bool,
+    encode_control_float,
+    encode_control_int,
+    encode_control_signable,
     encode_indexed_blobs,
     encode_int_list,
 )
@@ -109,10 +115,14 @@ class SecAggAggregator(Aggregator):
         n_clients: int,
         client_example_counts: list[int] | None = None,
         workflow_mode: bool = False,
+        refresh_interval: int = 10,
+        num_logical_rounds: int | None = None,
     ) -> None:
         self._n_clients = n_clients
         self._fallback  = FedAvgAggregator()
         self._workflow_mode = workflow_mode
+        self._refresh_interval = max(1, int(refresh_interval))
+        self._num_logical_rounds = int(num_logical_rounds) if num_logical_rounds is not None else None
         self._client_example_counts = client_example_counts or [1] * n_clients
         self._phase_public_keys: dict[int, tuple[bytes, bytes]] = {}
         self._phase_peer_kems: dict[int, list[tuple[int, bytes]]] = {}
@@ -129,10 +139,13 @@ class SecAggAggregator(Aggregator):
         self._active_dropouts: list[int] = []
         self._phase_key_reuse_count = 0
         self._last_phase_stats: dict[str, Any] = {}
+        self._server_auth_pk: bytes | None = None
+        self._server_auth_sk: bytes | None = None
 
         # Try to import the ctypes bindings.  Missing library → graceful fallback.
         self._SecAggSimulator: Any = None
         self._SecAggServerState: Any = None
+        self._sign_message: Any = None
         self._lib_ok = False
 
         try:
@@ -140,11 +153,14 @@ class SecAggAggregator(Aggregator):
                 SecAggServerState,
                 SecAggSimulator,
                 is_available,
+                sign_message,
             )
             if is_available():
                 self._SecAggSimulator = SecAggSimulator
                 self._SecAggServerState = SecAggServerState
+                self._sign_message = sign_message
                 self._lib_ok = True
+                self._load_server_auth_material()
                 print(
                     "[SecAggAggregator] C library loaded. "
                     "Protocol: ML-KEM-768 + ML-DSA-65 + Shamir + XChaCha20-Poly1305",
@@ -166,10 +182,87 @@ class SecAggAggregator(Aggregator):
 
     # ── Main aggregation ───────────────────────────────────────────────────
 
-    def _phase_name(self, server_round: int) -> str:
+    def _load_server_auth_material(self) -> None:
+        pk_b64 = os.environ.get("SECAGG_SERVER_AUTH_PK_B64", "").strip()
+        sk_b64 = os.environ.get("SECAGG_SERVER_AUTH_SK_B64", "").strip()
+        if not pk_b64 or not sk_b64:
+            return
+        try:
+            self._server_auth_pk = base64.b64decode(pk_b64, validate=True)
+            self._server_auth_sk = base64.b64decode(sk_b64, validate=True)
+        except Exception:
+            self._server_auth_pk = None
+            self._server_auth_sk = None
+
+    def _server_control_fields(self, cfg: dict[str, Any]) -> list[tuple[str, bytes]]:
+        fields: list[tuple[str, bytes]] = [
+            ("secagg_refresh_round", encode_control_bool(bool(cfg.get("secagg_refresh_round", False)))),
+            ("secagg_refresh_interval", encode_control_int(int(cfg.get("secagg_refresh_interval", 0)))),
+            ("secagg_skip", encode_control_bool(bool(cfg.get("secagg_skip", False)))),
+        ]
+        if isinstance(cfg.get("secagg_peer_public_keys"), bytes):
+            fields.append(("secagg_peer_public_keys", cfg["secagg_peer_public_keys"]))
+        if isinstance(cfg.get("secagg_inbound_peer_kems"), bytes):
+            fields.append(("secagg_inbound_peer_kems", cfg["secagg_inbound_peer_kems"]))
+        if isinstance(cfg.get("secagg_inbound_self_shares"), bytes):
+            fields.append(("secagg_inbound_self_shares", cfg["secagg_inbound_self_shares"]))
+        if isinstance(cfg.get("secagg_inbound_recovery_shares"), bytes):
+            fields.append(("secagg_inbound_recovery_shares", cfg["secagg_inbound_recovery_shares"]))
+        if "secagg_active_bits" in cfg:
+            fields.append(("secagg_active_bits", encode_control_int(int(cfg["secagg_active_bits"]))))
+        if "secagg_weight_scale" in cfg:
+            fields.append(("secagg_weight_scale", encode_control_float(float(cfg["secagg_weight_scale"]))))
+        if isinstance(cfg.get("secagg_self_reveal_targets"), bytes):
+            fields.append(("secagg_self_reveal_targets", cfg["secagg_self_reveal_targets"]))
+        if isinstance(cfg.get("secagg_recovery_reveal_targets"), bytes):
+            fields.append(("secagg_recovery_reveal_targets", cfg["secagg_recovery_reveal_targets"]))
+        return fields
+
+    def _attach_server_control_signature(self, client_id: int, cfg: dict[str, Any]) -> None:
+        if not self._server_auth_pk or not self._server_auth_sk or self._sign_message is None:
+            return
+        signable = encode_control_signable(
+            phase=str(cfg["secagg_phase"]),
+            logical_round=int(cfg["secagg_logical_round"]),
+            client_id=0,
+            fields=self._server_control_fields(cfg),
+        )
+        cfg["secagg_server_auth_sig"] = self._sign_message(signable, self._server_auth_sk)
+
+    def _is_refresh_round(self, logical_round: int) -> bool:
+        return ((int(logical_round) - 1) % self._refresh_interval) == 0
+
+    def _phases_for_logical_round(self, logical_round: int) -> list[str]:
+        # The optimized reduced-setup schedule is intentionally disabled here.
+        # The current native client/server bindings do not preserve enough
+        # reusable peer state to safely skip setup phases on later rounds.
+        # Keeping the stable five-phase workflow avoids invalid KEM state,
+        # missing client state, and reveal/recovery failures.
+        return ["collect_keys", "collect_kems", "collect_shares", "masked_fit", "collect_reveals"]
+
+    def total_server_rounds(self, logical_rounds: int | None = None) -> int:
+        rounds = int(logical_rounds if logical_rounds is not None else (self._num_logical_rounds or 0))
+        total = 0
+        for logical_round in range(1, rounds + 1):
+            total += len(self._phases_for_logical_round(logical_round))
+        return total
+
+    def _locate_round(self, server_round: int) -> tuple[int, str]:
         if not self._workflow_mode:
-            return "compat"
-        return ["collect_keys", "collect_kems", "collect_shares", "masked_fit", "collect_reveals"][(server_round - 1) % 5]
+            return int(server_round), "compat"
+        if server_round <= 0:
+            raise ValueError("server_round must be > 0")
+        remaining = int(server_round)
+        logical_round = 1
+        while True:
+            phases = self._phases_for_logical_round(logical_round)
+            if remaining <= len(phases):
+                return logical_round, phases[remaining - 1]
+            remaining -= len(phases)
+            logical_round += 1
+
+    def _phase_name(self, server_round: int) -> str:
+        return self._locate_round(server_round)[1]
 
     def phase_name(self, server_round: int) -> str:
         return self._phase_name(server_round)
@@ -181,12 +274,19 @@ class SecAggAggregator(Aggregator):
         return cid % self._n_clients
 
     def logical_round(self, server_round: int) -> int:
-        return ((server_round - 1) // 5) + 1
+        return self._locate_round(server_round)[0]
+
+    def is_refresh_round(self, logical_round: int) -> bool:
+        return self._is_refresh_round(logical_round)
 
     def is_training_round(self, server_round: int) -> bool:
+        if server_round <= 0:
+            return False
         return self._phase_name(server_round) == "masked_fit"
 
     def is_model_update_round(self, server_round: int) -> bool:
+        if server_round <= 0:
+            return True
         return self._phase_name(server_round) == "collect_reveals" if self._workflow_mode else True
 
     def _logical_client_id(self, proxy_client_id: int) -> int:
@@ -206,15 +306,21 @@ class SecAggAggregator(Aggregator):
             "secagg_phase": phase,
             "secagg_logical_round": logical_round,
             "secagg_round_id": _round_id(logical_round),
+            "secagg_refresh_round": self._is_refresh_round(logical_round),
+            "secagg_refresh_interval": self._refresh_interval,
         }
         if phase == "collect_keys":
+            identity_blob = self._client_identities.get(client_id)
+            if isinstance(identity_blob, bytes) and identity_blob:
+                cfg["secagg_identity"] = identity_blob
+        elif phase == "collect_kems":
             identity_blob = self._client_identities.get(client_id)
             if isinstance(identity_blob, bytes) and identity_blob:
                 cfg["secagg_identity"] = identity_blob
         if phase == "collect_reveals" and client_id not in self._active_survivors:
             cfg["secagg_skip"] = True
             return cfg
-        if phase != "collect_keys":
+        if phase not in {"collect_keys", "collect_kems"}:
             state_blob = self._phase_client_states.get(client_id)
             if isinstance(state_blob, bytes) and state_blob:
                 cfg["secagg_client_state"] = state_blob
@@ -261,6 +367,7 @@ class SecAggAggregator(Aggregator):
         elif phase == "collect_reveals":
             cfg["secagg_self_reveal_targets"] = encode_int_list(self._active_survivors)
             cfg["secagg_recovery_reveal_targets"] = encode_int_list(self._active_dropouts)
+        self._attach_server_control_signature(client_id, cfg)
         return cfg
 
     def process_fit_result(self, client_id: int, metrics: dict) -> None:
