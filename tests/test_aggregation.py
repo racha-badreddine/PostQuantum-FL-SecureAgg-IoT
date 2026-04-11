@@ -286,6 +286,8 @@ class TestReportingSummaries:
         assert summary["communication"]["secagg_state_sync_bytes"] == 0
         assert summary["latency"]["avg_aggregation_ms"] == pytest.approx(15.0)
         assert summary["latency"]["max_aggregation_ms"] == pytest.approx(20.0)
+        assert summary["latency"]["avg_client_phase_ms"] == pytest.approx(0.0)
+        assert summary["latency"]["max_client_phase_ms"] == pytest.approx(0.0)
         assert summary["resources"]["max_straggler_delay_s"] == pytest.approx(2.5)
         assert summary["resources"]["total_energy_mj"] == pytest.approx(30.0)
         assert summary["phase_summary"]["train"]["rounds"] == 2
@@ -296,23 +298,28 @@ class TestReportingSummaries:
                 "round": 1,
                 "secagg_phase": "collect_keys",
                 "aggregation_latency_s": 0.001,
+                "secagg_client_phase_ms": 5.0,
                 "communication_cost_bytes": 100,
                 "model_communication_bytes": 10,
                 "secagg_control_uplink_bytes": 20,
                 "secagg_control_downlink_bytes": 30,
                 "secagg_state_uplink_bytes": 5,
                 "secagg_state_downlink_bytes": 35,
+                "secagg_reused_keys": 7,
             },
             {
                 "round": 2,
                 "secagg_phase": "collect_reveals",
                 "aggregation_latency_s": 0.002,
+                "secagg_client_phase_ms": 12.0,
                 "communication_cost_bytes": 200,
                 "model_communication_bytes": 20,
                 "secagg_control_uplink_bytes": 40,
                 "secagg_control_downlink_bytes": 10,
                 "secagg_state_uplink_bytes": 15,
                 "secagg_state_downlink_bytes": 115,
+                "secagg_survivor_count": 7,
+                "secagg_dropout_count": 3,
             },
         ]
 
@@ -324,8 +331,13 @@ class TestReportingSummaries:
         assert summary["communication"]["model_bytes"] == 30
         assert summary["communication"]["secagg_control_bytes"] == 100
         assert summary["communication"]["secagg_state_sync_bytes"] == 170
+        assert summary["latency"]["avg_client_phase_ms"] == pytest.approx(8.5)
+        assert summary["latency"]["max_client_phase_ms"] == pytest.approx(12.0)
         assert summary["phase_summary"]["collect_keys"]["communication_bytes"] == 100
         assert summary["phase_summary"]["collect_reveals"]["secagg_control_bytes"] == 50
+        assert summary["phase_summary"]["collect_keys"]["reused_keys"] == 7
+        assert summary["phase_summary"]["collect_reveals"]["survivor_count"] == 7
+        assert summary["phase_summary"]["collect_reveals"]["dropout_count"] == 3
 
 
 class TestExperimentConfigs:

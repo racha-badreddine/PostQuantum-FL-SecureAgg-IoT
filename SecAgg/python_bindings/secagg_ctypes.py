@@ -147,6 +147,23 @@ if _LIB_PATH is not None:
         ]
         _lib.secagg_client_mask_update.restype = ctypes.c_int
 
+        _lib.secagg_client_export_identity.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _lib.secagg_client_export_identity.restype = ctypes.c_int
+
+        _lib.secagg_client_new_with_identity.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_new_with_identity.restype = ctypes.c_void_p
+
         _lib.secagg_client_export_state.argtypes = [
             ctypes.c_void_p,
             ctypes.POINTER(ctypes.c_void_p),
@@ -439,6 +456,34 @@ class SecAggClientState:
             raise RuntimeError(f"secagg_client_new failed: {_last_error()}")
 
     @classmethod
+    def from_identity(
+        cls,
+        client_id: int,
+        n_clients: int,
+        update_len: int,
+        round_id: bytes,
+        identity_data: bytes,
+    ) -> "SecAggClientState":
+        _require_lib()
+        if len(round_id) != 16:
+            raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
+        obj = cls.__new__(cls)
+        obj.client_id = client_id
+        obj.n_clients = n_clients
+        obj.update_len = update_len
+        obj._handle = _lib.secagg_client_new_with_identity(
+            client_id,
+            n_clients,
+            update_len,
+            round_id,
+            _as_u8_array(identity_data),
+            len(identity_data),
+        )
+        if obj._handle is None:
+            raise RuntimeError(f"secagg_client_new_with_identity failed: {_last_error()}")
+        return obj
+
+    @classmethod
     def import_state(cls, state_data: bytes) -> "SecAggClientState":
         _require_lib()
         obj = cls.__new__(cls)
@@ -536,6 +581,13 @@ class SecAggClientState:
         length = ctypes.c_uint32()
         rc = _lib.secagg_client_export_state(self._handle, ctypes.byref(ptr), ctypes.byref(length))
         _check_rc(rc, "secagg_client_export_state")
+        return _copy_out_buffer(ptr, length.value)
+
+    def export_identity(self) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_export_identity(self._handle, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, "secagg_client_export_identity")
         return _copy_out_buffer(ptr, length.value)
 
 

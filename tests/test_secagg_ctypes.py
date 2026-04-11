@@ -273,6 +273,26 @@ class TestSecAggClientServerState:
         assert masked.dtype == np.float32
         assert not np.allclose(masked, plain)
 
+    def test_identity_round_trip_reuses_public_keys(self):
+        round_id_a = b"\x08" * 16
+        round_id_b = b"\x09" * 16
+
+        client_a = SecAggClientState(client_id=0, n_clients=10, update_len=8, round_id=round_id_a)
+        sign_pk_a, box_pk_a = client_a.get_public_keys()
+        identity = client_a.export_identity()
+
+        client_b = SecAggClientState.from_identity(
+            client_id=0,
+            n_clients=10,
+            update_len=8,
+            round_id=round_id_b,
+            identity_data=identity,
+        )
+        sign_pk_b, box_pk_b = client_b.get_public_keys()
+
+        assert sign_pk_a == sign_pk_b
+        assert box_pk_a == box_pk_b
+
     def test_server_accepts_recovery_reveal_shares(self):
         n_clients = 10
         update_len = 8

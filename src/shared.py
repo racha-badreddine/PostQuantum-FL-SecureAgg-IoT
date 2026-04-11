@@ -324,6 +324,12 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 	if str(cfg["device"]).lower().startswith("cuda") and not torch.cuda.is_available():
 		print("[warn] CUDA requested but unavailable, falling back to CPU.", flush=True)
 		cfg["device"] = "cpu"
+	elif bool(cfg.get("device_heterogeneity", True)) and str(cfg["device"]).lower().startswith("cuda"):
+		print(
+			"[warn] device_heterogeneity is enabled while clients execute on GPU. "
+			"This is a hybrid simulation, not strict resource-constrained execution.",
+			flush=True,
+		)
 	return cfg
 
 
@@ -504,6 +510,8 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 			"latency": {
 				"avg_aggregation_ms": 0.0,
 				"max_aggregation_ms": 0.0,
+				"avg_client_phase_ms": 0.0,
+				"max_client_phase_ms": 0.0,
 			},
 			"resources": {
 				"max_straggler_delay_s": None,
@@ -516,6 +524,7 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 		return int(sum(int(round(h.get(key, 0) or 0)) for h in fit_history))
 
 	agg_latencies = [float(h.get("aggregation_latency_s", 0.0) or 0.0) for h in fit_history]
+	client_phase_latencies = [float(h.get("secagg_client_phase_ms", 0.0) or 0.0) for h in fit_history]
 	straggler_values = [float(h["straggler_delay_s"]) for h in fit_history if h.get("straggler_delay_s") is not None]
 	energy_values = [float(h["total_energy_mj"]) for h in fit_history if h.get("total_energy_mj") is not None]
 
@@ -531,6 +540,10 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 				"secagg_control_bytes": 0,
 				"secagg_state_sync_bytes": 0,
 				"avg_aggregation_ms": 0.0,
+				"avg_client_phase_ms": 0.0,
+				"reused_keys": 0,
+				"survivor_count": None,
+				"dropout_count": None,
 			},
 		)
 		entry["rounds"] += 1
@@ -539,9 +552,16 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 		entry["secagg_control_bytes"] += int(row.get("secagg_control_uplink_bytes", 0) or 0) + int(row.get("secagg_control_downlink_bytes", 0) or 0)
 		entry["secagg_state_sync_bytes"] += int(row.get("secagg_state_uplink_bytes", 0) or 0) + int(row.get("secagg_state_downlink_bytes", 0) or 0)
 		entry["avg_aggregation_ms"] += float(row.get("aggregation_latency_s", 0.0) or 0.0) * 1000.0
+		entry["avg_client_phase_ms"] += float(row.get("secagg_client_phase_ms", 0.0) or 0.0)
+		entry["reused_keys"] += int(row.get("secagg_reused_keys", 0) or 0)
+		if row.get("secagg_survivor_count") is not None:
+			entry["survivor_count"] = int(row["secagg_survivor_count"])
+		if row.get("secagg_dropout_count") is not None:
+			entry["dropout_count"] = int(row["secagg_dropout_count"])
 
 	for entry in phase_summary.values():
 		entry["avg_aggregation_ms"] = round(entry["avg_aggregation_ms"] / max(entry["rounds"], 1), 3)
+		entry["avg_client_phase_ms"] = round(entry["avg_client_phase_ms"] / max(entry["rounds"], 1), 3)
 
 	logical_rounds_completed = sum(1 for row in fit_history if str(row.get("secagg_phase", "train")) == "collect_reveals")
 	if logical_rounds_completed == 0:
@@ -559,6 +579,8 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 		"latency": {
 			"avg_aggregation_ms": round((sum(agg_latencies) / max(len(agg_latencies), 1)) * 1000.0, 3),
 			"max_aggregation_ms": round(max(agg_latencies, default=0.0) * 1000.0, 3),
+			"avg_client_phase_ms": round(sum(client_phase_latencies) / max(len(client_phase_latencies), 1), 3),
+			"max_client_phase_ms": round(max(client_phase_latencies, default=0.0), 3),
 		},
 		"resources": {
 			"max_straggler_delay_s": round(max(straggler_values), 4) if straggler_values else None,
@@ -614,6 +636,8 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"secagg_state_sync_bytes": int(performance_summary["communication"]["secagg_state_sync_bytes"]),
 		"avg_aggregation_ms": float(performance_summary["latency"]["avg_aggregation_ms"]),
 		"max_aggregation_ms": float(performance_summary["latency"]["max_aggregation_ms"]),
+		"avg_client_phase_ms": float(performance_summary["latency"]["avg_client_phase_ms"]),
+		"max_client_phase_ms": float(performance_summary["latency"]["max_client_phase_ms"]),
 		"max_straggler_delay_s": performance_summary["resources"]["max_straggler_delay_s"],
 		"total_energy_mj": performance_summary["resources"]["total_energy_mj"],
 	}

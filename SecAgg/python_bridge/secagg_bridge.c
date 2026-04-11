@@ -142,6 +142,29 @@ static int generate_client_identity(
     return client_keygen_box(box_pk, box_sk);
 }
 
+static int parse_identity_blob(
+    const uint8_t *identity_data,
+    uint32_t identity_len,
+    uint8_t sign_pk[SECAGG_SIGN_PK_LEN],
+    uint8_t sign_sk[SECAGG_SIGN_SK_LEN],
+    uint8_t box_pk[SECAGG_BOX_PK_LEN],
+    uint8_t box_sk[SECAGG_BOX_SK_LEN]
+) {
+    size_t expected = 4 + SECAGG_SIGN_PK_LEN + SECAGG_SIGN_SK_LEN + SECAGG_BOX_PK_LEN + SECAGG_BOX_SK_LEN;
+    if (!identity_data || identity_len != expected) return SECAGG_ERR_PARAM;
+    if (memcmp(identity_data, "SCI1", 4) != 0) return SECAGG_ERR_PARAM;
+
+    const uint8_t *cursor = identity_data + 4;
+    memcpy(sign_pk, cursor, SECAGG_SIGN_PK_LEN);
+    cursor += SECAGG_SIGN_PK_LEN;
+    memcpy(sign_sk, cursor, SECAGG_SIGN_SK_LEN);
+    cursor += SECAGG_SIGN_SK_LEN;
+    memcpy(box_pk, cursor, SECAGG_BOX_PK_LEN);
+    cursor += SECAGG_BOX_PK_LEN;
+    memcpy(box_sk, cursor, SECAGG_BOX_SK_LEN);
+    return SECAGG_OK;
+}
+
 static size_t serialized_share_field_size(shamir_share_t *const *slot) {
     if (!slot || !*slot) return 1;
     return 1 + 4 + SECAGG_SERIALIZED_SHARE_HEADER_LEN + (*slot)->secret_len;
@@ -276,6 +299,52 @@ secagg_client_handle_t *secagg_client_new(
     return client;
 }
 
+secagg_client_handle_t *secagg_client_new_with_identity(
+    int client_id,
+    int n_clients,
+    uint32_t update_len,
+    const uint8_t *round_id,
+    const uint8_t *identity_data,
+    uint32_t identity_len
+) {
+    if (client_id < 0 || client_id >= n_clients || n_clients < 1 || n_clients > SECAGG_MAX_CLIENTS) {
+        set_error("secagg_client_new_with_identity: invalid client_id=%d n_clients=%d", client_id, n_clients);
+        return NULL;
+    }
+    if (!round_id || update_len == 0) {
+        set_error("secagg_client_new_with_identity: invalid round_id/update_len");
+        return NULL;
+    }
+
+    uint8_t sign_pk[SECAGG_SIGN_PK_LEN] = {0};
+    uint8_t sign_sk[SECAGG_SIGN_SK_LEN] = {0};
+    uint8_t box_pk[SECAGG_BOX_PK_LEN] = {0};
+    uint8_t box_sk[SECAGG_BOX_SK_LEN] = {0};
+    int rc = parse_identity_blob(identity_data, identity_len, sign_pk, sign_sk, box_pk, box_sk);
+    if (rc != SECAGG_OK) {
+        set_error("secagg_client_new_with_identity: invalid identity blob");
+        return NULL;
+    }
+
+    secagg_client_handle_t *client = (secagg_client_handle_t *)calloc(1, sizeof(*client));
+    if (!client) {
+        set_error("secagg_client_new_with_identity: out of memory");
+        return NULL;
+    }
+
+    rc = client_round_init(
+        &client->round, client_id, n_clients, (size_t)update_len,
+        round_id, sign_pk, sign_sk, box_pk, box_sk
+    );
+    if (rc != SECAGG_OK) {
+        free(client);
+        set_error("secagg_client_new_with_identity: client_round_init failed: %d", rc);
+        return NULL;
+    }
+
+    return client;
+}
+
 void secagg_client_free(secagg_client_handle_t *client) {
     if (!client) return;
     client_round_destroy(&client->round);
@@ -386,6 +455,35 @@ int secagg_client_mask_update(
 ) {
     if (!client) return SECAGG_ERR_PARAM;
     return client_round_mask_update(&client->round, update, active_bits);
+}
+
+int secagg_client_export_identity(
+    const secagg_client_handle_t *client,
+    uint8_t **identity_out,
+    uint32_t *identity_len_out
+) {
+    if (!client || !identity_out || !identity_len_out) return SECAGG_ERR_PARAM;
+
+    size_t total = 4 + SECAGG_SIGN_PK_LEN + SECAGG_SIGN_SK_LEN + SECAGG_BOX_PK_LEN + SECAGG_BOX_SK_LEN;
+    if (total > UINT32_MAX) return SECAGG_ERR_PARAM;
+
+    uint8_t *buf = (uint8_t *)malloc(total);
+    if (!buf) return SECAGG_ERR_MEMORY;
+
+    uint8_t *cursor = buf;
+    memcpy(cursor, "SCI1", 4);
+    cursor += 4;
+    memcpy(cursor, client->round.sign_pk, SECAGG_SIGN_PK_LEN);
+    cursor += SECAGG_SIGN_PK_LEN;
+    memcpy(cursor, client->round.sign_sk, SECAGG_SIGN_SK_LEN);
+    cursor += SECAGG_SIGN_SK_LEN;
+    memcpy(cursor, client->round.box_pk, SECAGG_BOX_PK_LEN);
+    cursor += SECAGG_BOX_PK_LEN;
+    memcpy(cursor, client->round.box_sk, SECAGG_BOX_SK_LEN);
+
+    *identity_out = buf;
+    *identity_len_out = (uint32_t)total;
+    return SECAGG_OK;
 }
 
 int secagg_client_export_state(

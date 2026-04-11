@@ -122,6 +122,10 @@ class AggregatingFedAvg(FedAvg):
         secagg_state_down_bytes = int(
             sum(float(fit_res.metrics.get("secagg_state_downlink_bytes", 0.0)) for _, fit_res in results)
         )
+        secagg_client_phase_ms = (
+            sum(float(fit_res.metrics.get("secagg_phase_client_ms", 0.0)) for _, fit_res in results)
+            / max(len(results), 1)
+        )
         comm_cost_bytes = (
             model_comm_cost_bytes
             + secagg_control_up_bytes
@@ -147,6 +151,11 @@ class AggregatingFedAvg(FedAvg):
         if self.fit_metrics_aggregation_fn:
             fit_metrics = [(fit_res.num_examples, fit_res.metrics) for _, fit_res in results]
             metrics_aggregated = self.fit_metrics_aggregation_fn(fit_metrics)
+        phase_stats = (
+            self.aggregator.phase_stats(secagg_phase, len(results))
+            if isinstance(self.aggregator, SecAggAggregator)
+            else {}
+        )
 
         # Per-client resource metrics collected from fit results
         client_delays = [
@@ -171,6 +180,7 @@ class AggregatingFedAvg(FedAvg):
                 "secagg_phase": secagg_phase,
                 "total_examples": sum(weights),
                 "aggregation_latency_s": round(aggregation_latency_s, 6),
+                "secagg_client_phase_ms": round(secagg_client_phase_ms, 3) if isinstance(self.aggregator, SecAggAggregator) else None,
                 "communication_cost_bytes": comm_cost_bytes,
                 "model_communication_bytes": model_comm_cost_bytes,
                 "secagg_control_uplink_bytes": secagg_control_up_bytes,
@@ -180,6 +190,7 @@ class AggregatingFedAvg(FedAvg):
                 "straggler_delay_s": round(straggler_delay_s, 4) if straggler_delay_s is not None else None,
                 "total_energy_mj": round(total_energy_mj, 2) if total_energy_mj is not None else None,
                 "train_loss": metrics_aggregated.get("best_val_loss"),
+                **phase_stats,
                 **{k: v for k, v in metrics_aggregated.items() if k not in _skip},
             }
         )
@@ -191,10 +202,23 @@ class AggregatingFedAvg(FedAvg):
         print(
             f"[round {server_round:03d}] phase={secagg_phase} "
             f"agg_latency={aggregation_latency_s*1000:.1f}ms "
+            f"client_phase={secagg_client_phase_ms:.1f}ms "
             f"comm_total={comm_cost_bytes/1024:.1f}KB "
             f"model={model_comm_cost_bytes/1024:.1f}KB "
             f"secagg_ctrl={(secagg_control_up_bytes + secagg_control_down_bytes)/1024:.1f}KB "
-            f"state_sync={(secagg_state_up_bytes + secagg_state_down_bytes)/1024:.1f}KB{extra_log}",
+            f"state_sync={(secagg_state_up_bytes + secagg_state_down_bytes)/1024:.1f}KB"
+            + (
+                f" survivors={phase_stats.get('secagg_survivor_count')} "
+                f"dropouts={phase_stats.get('secagg_dropout_count')}"
+                if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_survivor_count") is not None
+                else ""
+            )
+            + (
+                f" reused_keys={phase_stats.get('secagg_reused_keys')}"
+                if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_reused_keys") is not None
+                else ""
+            )
+            + extra_log,
             flush=True,
         )
 
@@ -237,6 +261,8 @@ def weighted_average_metrics(metrics: list[tuple[int, dict[str, Any]]]) -> dict[
         "secagg_control_downlink_bytes",
         "secagg_state_uplink_bytes",
         "secagg_state_downlink_bytes",
+        "secagg_key_reused",
+        "secagg_phase_client_ms",
     }
     for key in metrics[0][1].keys():
         # Skip bytes payloads (e.g. scaffold_delta_c) — not meaningful to average

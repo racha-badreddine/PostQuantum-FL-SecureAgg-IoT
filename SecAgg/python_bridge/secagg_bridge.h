@@ -132,6 +132,21 @@ SECAGG_API int secagg_client_mask_update(
     uint32_t                active_bits
 );
 
+SECAGG_API int secagg_client_export_identity(
+    const secagg_client_handle_t *client,
+    uint8_t                     **identity_out,
+    uint32_t                     *identity_len_out
+);
+
+SECAGG_API secagg_client_handle_t *secagg_client_new_with_identity(
+    int            client_id,
+    int            n_clients,
+    uint32_t       update_len,
+    const uint8_t *round_id,
+    const uint8_t *identity_data,
+    uint32_t       identity_len
+);
+
 SECAGG_API int secagg_client_export_state(
     const secagg_client_handle_t *client,
     uint8_t                     **state_out,

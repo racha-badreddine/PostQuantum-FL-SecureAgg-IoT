@@ -119,6 +119,7 @@ class SecAggAggregator(Aggregator):
         self._phase_self_shares: dict[int, list[tuple[int, bytes]]] = {}
         self._phase_recovery_shares: dict[int, list[tuple[int, bytes]]] = {}
         self._phase_client_states: dict[int, bytes] = {}
+        self._client_identities: dict[int, bytes] = {}
         self._proxy_client_map: dict[int, int] = {}
         self._phase_self_reveals: dict[int, list[tuple[int, bytes]]] = {}
         self._phase_recovery_reveals: dict[int, list[tuple[int, bytes]]] = {}
@@ -126,6 +127,8 @@ class SecAggAggregator(Aggregator):
         self._active_shapes: list[tuple] | None = None
         self._active_survivors: list[int] = []
         self._active_dropouts: list[int] = []
+        self._phase_key_reuse_count = 0
+        self._last_phase_stats: dict[str, Any] = {}
 
         # Try to import the ctypes bindings.  Missing library → graceful fallback.
         self._SecAggSimulator: Any = None
@@ -204,6 +207,10 @@ class SecAggAggregator(Aggregator):
             "secagg_logical_round": logical_round,
             "secagg_round_id": _round_id(logical_round),
         }
+        if phase == "collect_keys":
+            identity_blob = self._client_identities.get(client_id)
+            if isinstance(identity_blob, bytes) and identity_blob:
+                cfg["secagg_identity"] = identity_blob
         if phase == "collect_reveals" and client_id not in self._active_survivors:
             cfg["secagg_skip"] = True
             return cfg
@@ -264,6 +271,10 @@ class SecAggAggregator(Aggregator):
         self._proxy_client_map[proxy_client_id] = client_id
         if isinstance(metrics.get("secagg_sign_pk"), bytes) and isinstance(metrics.get("secagg_box_pk"), bytes):
             self._phase_public_keys[client_id] = (metrics["secagg_sign_pk"], metrics["secagg_box_pk"])
+        if isinstance(metrics.get("secagg_identity"), bytes):
+            self._client_identities[client_id] = metrics["secagg_identity"]
+        if bool(metrics.get("secagg_key_reused", False)):
+            self._phase_key_reuse_count += 1
         if isinstance(metrics.get("secagg_peer_kems"), bytes):
             self._phase_peer_kems[client_id] = decode_indexed_blobs(metrics["secagg_peer_kems"])
         if isinstance(metrics.get("secagg_self_shares"), bytes):
@@ -299,6 +310,12 @@ class SecAggAggregator(Aggregator):
         if self._workflow_mode:
             phase = self._phase_name(context.server_round)
             if phase in {"collect_keys", "collect_kems", "collect_shares"}:
+                self._last_phase_stats = {
+                    "secagg_active_clients": len(context.client_ids),
+                    "secagg_survivor_count": None,
+                    "secagg_dropout_count": None,
+                    "secagg_reused_keys": self._phase_key_reuse_count if phase == "collect_keys" else None,
+                }
                 return self._fallback.aggregate(updates, context)
             if phase == "masked_fit":
                 return self._aggregate_masked_fit(updates, context)
@@ -379,6 +396,12 @@ class SecAggAggregator(Aggregator):
         self._active_shapes = shapes
         self._active_survivors = survivors
         self._active_dropouts = [cid for cid in range(self._n_clients) if cid not in survivors]
+        self._last_phase_stats = {
+            "secagg_active_clients": len(context.client_ids),
+            "secagg_survivor_count": len(self._active_survivors),
+            "secagg_dropout_count": len(self._active_dropouts),
+            "secagg_reused_keys": self._phase_key_reuse_count,
+        }
         return None
 
     def _aggregate_reveals(
@@ -404,6 +427,12 @@ class SecAggAggregator(Aggregator):
         update_len = len(_flatten(updates[0])[0])
         recovered = self._active_server.recover_aggregate(update_len)
         shapes = self._active_shapes
+        self._last_phase_stats = {
+            "secagg_active_clients": len(self._active_survivors),
+            "secagg_survivor_count": len(self._active_survivors),
+            "secagg_dropout_count": len(self._active_dropouts),
+            "secagg_reused_keys": self._phase_key_reuse_count,
+        }
         self._clear_workflow_state()
         return _unflatten(recovered, shapes)
 
@@ -419,6 +448,20 @@ class SecAggAggregator(Aggregator):
         self._active_shapes = None
         self._active_survivors = []
         self._active_dropouts = []
+        self._phase_key_reuse_count = 0
+        self._last_phase_stats = {}
+
+    def phase_stats(self, phase: str, num_results: int) -> dict[str, Any]:
+        if not self._workflow_mode:
+            return {}
+        if self._last_phase_stats:
+            return dict(self._last_phase_stats)
+        return {
+            "secagg_active_clients": int(num_results),
+            "secagg_survivor_count": None,
+            "secagg_dropout_count": None,
+            "secagg_reused_keys": int(self._phase_key_reuse_count) if phase == "collect_keys" else None,
+        }
 
     # ── Internal protocol runner ───────────────────────────────────────────
 

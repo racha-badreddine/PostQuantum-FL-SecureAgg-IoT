@@ -1,6 +1,6 @@
 {
   "label_mode": 8,
-  "num_rounds": 1,
+  "num_rounds": 2,
   "num_clients": 7,
   "local_epochs": 1,
   "batch_size": 32,
@@ -16,7 +16,7 @@
   "model_type": "mlp",
   "dataset_dir": "./data/MERGED_CSV",
   "label_column": "Label",
-  "sample_size": 3000000,
+  "sample_size": 30000,
   "sample_size_mode": "fixed",
   "test_size": 0.2,
   "random_state": 42,
