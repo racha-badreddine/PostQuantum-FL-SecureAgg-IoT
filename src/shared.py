@@ -273,6 +273,7 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"fraction_fit": 1.0,
 		"fraction_evaluate": 1.0,
 		"secagg_refresh_interval": 10,
+		"secagg_collect_keys_once": False,
 		"device": "auto",
 		"use_gpu": True,
 		"gpu_id": 0,

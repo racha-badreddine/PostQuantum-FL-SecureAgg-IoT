@@ -1,6 +1,6 @@
 {
   "label_mode": 8,
-  "num_rounds": 2,
+  "num_rounds": 3,
   "num_clients": 7,
   "local_epochs": 1,
   "batch_size": 32,
@@ -32,6 +32,7 @@
   "disable_cudnn_for_lstm": true,
   "fraction_evaluate": 0.0,
   "secagg_refresh_interval": 10,
+  "secagg_collect_keys_once": true,
   "device_heterogeneity": false,
   "no_class_weights": true,
   "artifact_path": "./artifacts/fl_flower_app_lstm_secagg_smoke.joblib",

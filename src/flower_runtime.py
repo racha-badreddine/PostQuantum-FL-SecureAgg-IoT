@@ -21,6 +21,7 @@ from src.aggregation._serialization import (
     encode_control_int,
     encode_control_signable,
     encode_arrays,
+    encode_int_list,
     encode_indexed_blobs,
 )
 from src.device_profiles import DeviceProfile
@@ -203,6 +204,31 @@ def resolve_client_index(client_ref: Any, num_clients: int) -> int:
     return node_id % num_clients
 
 
+def _round_availability(
+    *,
+    client_id: int,
+    logical_round: int,
+    random_state: int,
+    dropout_prob: float,
+) -> bool:
+    """Deterministically decide client availability for one logical round.
+
+    This avoids actor-local RNG resets under Ray and keeps SecAgg subphases
+    consistent within the same logical round.
+    """
+    if dropout_prob <= 0.0:
+        return True
+    if dropout_prob >= 1.0:
+        return False
+    seed = (
+        int(random_state) * 1_000_003
+        + int(client_id) * 10_007
+        + int(logical_round) * 101
+    ) & 0xFFFFFFFFFFFFFFFF
+    rng = np.random.default_rng(seed)
+    return float(rng.random()) >= float(dropout_prob)
+
+
 def _server_control_fields_from_config(config: dict[str, Any]) -> list[tuple[str, bytes]]:
     fields: list[tuple[str, bytes]] = [
         ("secagg_refresh_round", encode_control_bool(bool(config.get("secagg_refresh_round", False)))),
@@ -271,19 +297,36 @@ class TorchFlowerClient(fl.client.NumPyClient):
     def _param_bytes(self, parameters: list[np.ndarray]) -> int:
         return sum(a.nbytes for a in parameters)
 
+    def _dropout_result(self, parameters: list[np.ndarray], logical_round: int):
+        return (
+            parameters,
+            0,
+            {
+                "client_id": float(self.cid),
+                "dropped_out": 1.0,
+                "logical_round": float(logical_round),
+                "device_profile_name": self.profile.name if self.profile is not None else "unknown",
+            },
+        )
+
     def fit(self, parameters: list[np.ndarray], config: dict[str, Any]):
         heterogeneity_on = bool(self.config.get("device_heterogeneity", True))
+        logical_round = int(config.get("logical_round", config.get("server_round", 0)))
 
         # ── Device dropout simulation ─────────────────────────────────────
         if (
             heterogeneity_on
             and bool(self.config.get("simulate_dropout", False))
             and self.profile is not None
-            and not self.profile.is_available(self._rng)
-        ):
-            raise RuntimeError(
-                f"[client {self.cid} | {self.profile.name}] simulated dropout: device unavailable this round"
+            and logical_round > 0
+            and not _round_availability(
+                client_id=int(self.cid),
+                logical_round=logical_round,
+                random_state=int(self.config.get("random_state", 42)),
+                dropout_prob=float(self.profile.dropout_prob),
             )
+        ):
+            return self._dropout_result(parameters, logical_round)
 
         secagg_phase = str(config.get("secagg_phase", "")).strip().lower()
         if secagg_phase:
@@ -481,30 +524,41 @@ class TorchFlowerClient(fl.client.NumPyClient):
                     round_id=round_id,
                     identity_data=identity_blob,
                 )
+            elif bool(self.config.get("simulate_dropout", False)):
+                return self._dropout_result(parameters, logical_round)
             else:
                 raise RuntimeError(f"missing SecAgg state for client={self.cid} logical_round={logical_round}")
 
         if phase == "collect_kems":
             phase_t0 = time.perf_counter()
             peer_keys_blob = config.get("secagg_peer_public_keys", b"")
+            peer_ids: list[int] = []
             for peer_id, payload in decode_indexed_blobs(peer_keys_blob):
                 sign_pk = payload[:SECAGG_SIGN_PK_LEN]
                 box_pk = payload[SECAGG_SIGN_PK_LEN: SECAGG_SIGN_PK_LEN + SECAGG_BOX_PK_LEN]
                 state.register_peer_keys(peer_id, sign_pk, box_pk)
+                peer_ids.append(int(peer_id))
 
             peer_kems: list[tuple[int, bytes]] = []
-            for peer_id in range(int(self.config["num_clients"])):
+            for peer_id in sorted(peer_ids):
                 if peer_id <= int(self.cid):
                     continue
-                peer_kems.append((peer_id, state.make_peer_kem_ciphertext(peer_id)))
+                try:
+                    peer_kems.append((peer_id, state.make_peer_kem_ciphertext(peer_id)))
+                except RuntimeError:
+                    if bool(self.config.get("simulate_dropout", False)):
+                        continue
+                    raise
 
             peer_kems_blob = encode_indexed_blobs(peer_kems)
+            peer_ids_blob = encode_int_list(sorted(peer_ids))
             state_out = state.export_state()
             return parameters, len(self.y_client), {
                 "secagg_peer_kems": peer_kems_blob,
+                "secagg_peer_ids": peer_ids_blob,
                 "secagg_client_state": state_out,
                 **_metric_bundle(
-                    control_up=len(peer_kems_blob),
+                    control_up=len(peer_kems_blob) + len(peer_ids_blob),
                     control_down=len(peer_keys_blob),
                     state_up=len(state_out),
                     state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
@@ -515,16 +569,18 @@ class TorchFlowerClient(fl.client.NumPyClient):
         if phase == "collect_shares":
             phase_t0 = time.perf_counter()
             inbound_peer_kems = config.get("secagg_inbound_peer_kems", b"")
+            peer_ids = decode_int_list(config.get("secagg_peer_ids", b""))
             for peer_id, kem_ct in decode_indexed_blobs(inbound_peer_kems):
                 state.accept_peer_kem_ciphertext(peer_id, kem_ct)
             state.build_shares()
+            share_targets = sorted({int(self.cid), *[int(pid) for pid in peer_ids]})
             self_shares = [
                 (peer_id, state.export_self_share(peer_id))
-                for peer_id in range(int(self.config["num_clients"]))
+                for peer_id in share_targets
             ]
             recovery_shares = [
                 (peer_id, state.export_recovery_share(peer_id))
-                for peer_id in range(int(self.config["num_clients"]))
+                for peer_id in share_targets
             ]
             self_shares_blob = encode_indexed_blobs(self_shares)
             recovery_shares_blob = encode_indexed_blobs(recovery_shares)
@@ -546,13 +602,16 @@ class TorchFlowerClient(fl.client.NumPyClient):
             phase_t0 = time.perf_counter()
             self_targets_blob = config.get("secagg_self_reveal_targets", b"")
             recovery_targets_blob = config.get("secagg_recovery_reveal_targets", b"")
+            peer_ids = {int(pid) for pid in decode_int_list(config.get("secagg_peer_ids", b""))}
             self_reveals = [
                 (target_id, state.export_self_share(target_id))
                 for target_id in decode_int_list(self_targets_blob)
+                if int(target_id) == int(self.cid) or int(target_id) in peer_ids
             ]
             recovery_reveals = [
                 (target_id, state.export_recovery_share(target_id))
                 for target_id in decode_int_list(recovery_targets_blob)
+                if int(target_id) == int(self.cid) or int(target_id) in peer_ids
             ]
             self_reveals_blob = encode_indexed_blobs(self_reveals)
             recovery_reveals_blob = encode_indexed_blobs(recovery_reveals)

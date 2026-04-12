@@ -14,6 +14,7 @@ from src.aggregation.fedmedian import FedMedianAggregator
 from src.aggregation.fedprox import FedProxAggregator
 from src.aggregation.scaffold import ScaffoldAggregator
 from src.aggregation.secagg_aggregator import SecAggAggregator
+from src.flower_runtime import _round_availability
 
 
 def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = None) -> Aggregator:
@@ -45,6 +46,7 @@ def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = N
             client_example_counts=counts,
             workflow_mode=True,
             refresh_interval=int(cfg.get("secagg_refresh_interval", 10)),
+            collect_keys_once=bool(cfg.get("secagg_collect_keys_once", False)),
             num_logical_rounds=int(cfg["num_rounds"]),
         )
     raise ValueError(f"Unknown aggregation method: '{method}'")
@@ -67,6 +69,21 @@ class AggregatingFedAvg(FedAvg):
         self._state = state
         self._latest_parameters: Parameters | None = None
 
+    def _active_client_ids_for_round(self, logical_round: int) -> list[int]:
+        cfg = self._state.config
+        if not bool(cfg.get("simulate_dropout", False)):
+            return list(range(int(cfg["num_clients"])))
+        active: list[int] = []
+        for cid, profile in enumerate(self._state.device_profiles):
+            if _round_availability(
+                client_id=cid,
+                logical_round=int(logical_round),
+                random_state=int(cfg.get("random_state", 42)),
+                dropout_prob=float(profile.dropout_prob),
+            ):
+                active.append(cid)
+        return active
+
     # ── Inject per-client fit config ──────────────────────────────────────
 
     def configure_fit(
@@ -77,10 +94,22 @@ class AggregatingFedAvg(FedAvg):
     ) -> list[tuple[ClientProxy, FitIns]]:
         self._latest_parameters = parameters
         fit_pairs = super().configure_fit(server_round, parameters, client_manager)
+        logical_round = (
+            self.aggregator.logical_round(server_round)
+            if isinstance(self.aggregator, SecAggAggregator)
+            else server_round
+        )
+        active_ids = self._active_client_ids_for_round(logical_round)
+        if isinstance(self.aggregator, SecAggAggregator):
+            self.aggregator.set_round_active_clients(logical_round, active_ids)
         result = []
         for proxy, fit_ins in fit_pairs:
             client_id = _resolve_proxy_id(proxy)
-            extra = self.aggregator.get_fit_config(client_id, server_round)
+            extra = {
+                "server_round": int(server_round),
+                "logical_round": int(logical_round),
+                **self.aggregator.get_fit_config(client_id, server_round),
+            }
             if extra:
                 merged = {**fit_ins.config, **extra}
                 fit_ins = FitIns(fit_ins.parameters, merged)
@@ -97,6 +126,17 @@ class AggregatingFedAvg(FedAvg):
     ):
         if not results:
             return None, {}
+
+        sampled_results = results
+        active_results = [
+            (proxy, fit_res)
+            for proxy, fit_res in results
+            if float(fit_res.metrics.get("dropped_out", 0.0)) < 0.5
+        ]
+        dropped_results = len(sampled_results) - len(active_results)
+        results = active_results
+        if not results:
+            return self._latest_parameters, {"dropped_out_clients": float(dropped_results)}
 
         # Let each aggregator inspect per-client metrics before aggregating
         for proxy, fit_res in results:
@@ -153,6 +193,7 @@ class AggregatingFedAvg(FedAvg):
         if self.fit_metrics_aggregation_fn:
             fit_metrics = [(fit_res.num_examples, fit_res.metrics) for _, fit_res in results]
             metrics_aggregated = self.fit_metrics_aggregation_fn(fit_metrics)
+        metrics_aggregated["dropped_out_clients"] = float(dropped_results)
         phase_stats = (
             self.aggregator.phase_stats(secagg_phase, len(results))
             if isinstance(self.aggregator, SecAggAggregator)
@@ -179,6 +220,8 @@ class AggregatingFedAvg(FedAvg):
             {
                 "round": server_round,
                 "num_clients": len(results),
+                "num_sampled_clients": len(sampled_results),
+                "num_dropped_clients": dropped_results,
                 "secagg_phase": secagg_phase,
                 "total_examples": sum(weights),
                 "aggregation_latency_s": round(aggregation_latency_s, 6),
@@ -218,6 +261,16 @@ class AggregatingFedAvg(FedAvg):
             + (
                 f" reused_keys={phase_stats.get('secagg_reused_keys')}"
                 if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_reused_keys") is not None
+                else ""
+            )
+            + (
+                " protocol_aborted=1"
+                if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_protocol_aborted")
+                else ""
+            )
+            + (
+                f" sampled={len(sampled_results)} dropped={dropped_results}"
+                if dropped_results > 0
                 else ""
             )
             + extra_log,
