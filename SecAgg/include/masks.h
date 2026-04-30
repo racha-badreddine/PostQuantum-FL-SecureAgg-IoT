@@ -9,9 +9,13 @@ typedef struct {
     size_t update_len;
 
     secagg_seed_t self_seed;
+    secagg_seed_t pairwise_base_seed[SECAGG_MAX_CLIENTS]; /* [client_id] unused */
     secagg_seed_t pairwise_seed[SECAGG_MAX_CLIENTS]; /* [client_id] unused */
+    uint32_t pairwise_base_mask;
 
     secagg_round_id_t round_id;
+    float *scratch;
+    size_t scratch_len;
 } secagg_mask_state_t;
 
 int  masks_init(secagg_mask_state_t *s, int client_id, int n,
@@ -23,6 +27,11 @@ int  masks_init(secagg_mask_state_t *s, int client_id, int n,
  */
 int  masks_register_peer_secret(secagg_mask_state_t *s, int peer,
                                  const uint8_t shared_secret[SECAGG_SHARED_SECRET_LEN]);
+
+int  masks_prepare_round(
+    secagg_mask_state_t *s,
+    const secagg_round_id_t round_id
+);
 
 /*
  * Apply masking in-place:

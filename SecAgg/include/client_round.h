@@ -121,6 +121,11 @@ int client_round_accept_peer_kem_ciphertext(
 
 int client_round_build_shares(secagg_client_round_t *cr);
 
+int client_round_prepare_next_round(
+    secagg_client_round_t *cr,
+    const secagg_round_id_t round_id
+);
+
 int client_round_mask_update(
     secagg_client_round_t *cr,
     float                 *update,

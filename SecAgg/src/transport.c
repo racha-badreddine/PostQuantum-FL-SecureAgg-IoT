@@ -14,29 +14,23 @@ static int derive_transport_key(
         return SECAGG_ERR_PARAM;
     }
 
-    static const char label[] = "secagg-transport-aead";
-    crypto_generichash_state st;
+    static const uint8_t label[] = "secagg-transport-aead";
+    static const uint8_t salt[] = "secagg-transport-v1";
+    uint8_t seed[SECAGG_SEED_LEN];
 
-    if (crypto_generichash_init(&st, NULL, 0,
-            crypto_aead_xchacha20poly1305_ietf_KEYBYTES) != 0) {
-        return SECAGG_ERR_CRYPTO;
+    int rc = secagg_kdf(
+        seed,
+        shared_secret,
+        shared_secret_len,
+        salt,
+        (const char *)label
+    );
+    if (rc != SECAGG_OK) {
+        return rc;
     }
 
-    if (crypto_generichash_update(&st,
-            (const unsigned char *)label, sizeof(label) - 1) != 0) {
-        return SECAGG_ERR_CRYPTO;
-    }
-
-    if (crypto_generichash_update(&st,
-            shared_secret, (unsigned long long)shared_secret_len) != 0) {
-        return SECAGG_ERR_CRYPTO;
-    }
-
-    if (crypto_generichash_final(&st,
-            key_out, crypto_aead_xchacha20poly1305_ietf_KEYBYTES) != 0) {
-        return SECAGG_ERR_CRYPTO;
-    }
-
+    memcpy(key_out, seed, crypto_aead_xchacha20poly1305_ietf_KEYBYTES);
+    secagg_secure_zero(seed, sizeof(seed));
     return SECAGG_OK;
 }
 

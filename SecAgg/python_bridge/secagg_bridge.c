@@ -485,6 +485,14 @@ int secagg_client_build_shares(secagg_client_handle_t *client) {
     return client_round_build_shares(&client->round);
 }
 
+int secagg_client_prepare_next_round(
+    secagg_client_handle_t *client,
+    const uint8_t *round_id
+) {
+    if (!client || !round_id) return SECAGG_ERR_PARAM;
+    return client_round_prepare_next_round(&client->round, round_id);
+}
+
 int secagg_client_export_self_share(
     secagg_client_handle_t *client,
     int recipient_id,
@@ -579,6 +587,8 @@ int secagg_client_export_state(
         4 +
         4 + 4 + 4 + SECAGG_SEED_LEN +
         (size_t)SECAGG_MAX_CLIENTS * SECAGG_SEED_LEN +
+        4 +
+        (size_t)SECAGG_MAX_CLIENTS * SECAGG_SEED_LEN +
         SECAGG_ROUND_ID_LEN +
         4 + 4;
 
@@ -595,7 +605,7 @@ int secagg_client_export_state(
     uint8_t *end = buf + total;
     int rc = SECAGG_OK;
 
-    rc = append_bytes(&cursor, end, (const uint8_t *)"SCS1", 4);
+    rc = append_bytes(&cursor, end, (const uint8_t *)"SCS2", 4);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->client_id);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->n_clients);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->update_len);
@@ -616,6 +626,10 @@ int secagg_client_export_state(
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->mask.n_clients);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->mask.update_len);
     if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->mask.self_seed, SECAGG_SEED_LEN);
+    for (int i = 0; rc == SECAGG_OK && i < SECAGG_MAX_CLIENTS; i++) {
+        rc = append_bytes(&cursor, end, round->mask.pairwise_base_seed[i], SECAGG_SEED_LEN);
+    }
+    if (rc == SECAGG_OK) rc = append_u32(&cursor, end, round->mask.pairwise_base_mask);
     for (int i = 0; rc == SECAGG_OK && i < SECAGG_MAX_CLIENTS; i++) {
         rc = append_bytes(&cursor, end, round->mask.pairwise_seed[i], SECAGG_SEED_LEN);
     }
@@ -651,7 +665,12 @@ secagg_client_handle_t *secagg_client_import_state(
 
     const uint8_t *cursor = state_data;
     const uint8_t *end = state_data + state_len;
-    if ((size_t)(end - cursor) < 4 || memcmp(cursor, "SCS1", 4) != 0) {
+    int state_version = 0;
+    if ((size_t)(end - cursor) >= 4 && memcmp(cursor, "SCS2", 4) == 0) {
+        state_version = 2;
+    } else if ((size_t)(end - cursor) >= 4 && memcmp(cursor, "SCS1", 4) == 0) {
+        state_version = 1;
+    } else {
         set_error("secagg_client_import_state: unsupported state header");
         return NULL;
     }
@@ -726,8 +745,24 @@ secagg_client_handle_t *secagg_client_import_state(
     if (rc == SECAGG_OK) rc = read_u32_field(&cursor, end, &mask_n_clients);
     if (rc == SECAGG_OK) rc = read_u32_field(&cursor, end, &mask_update_len);
     if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, client->round.mask.self_seed, SECAGG_SEED_LEN);
+    if (state_version >= 2) {
+        for (int i = 0; rc == SECAGG_OK && i < SECAGG_MAX_CLIENTS; i++) {
+            rc = read_bytes_field(&cursor, end, client->round.mask.pairwise_base_seed[i], SECAGG_SEED_LEN);
+        }
+        if (rc == SECAGG_OK) rc = read_u32_field(&cursor, end, &client->round.mask.pairwise_base_mask);
+    }
     for (int i = 0; rc == SECAGG_OK && i < SECAGG_MAX_CLIENTS; i++) {
         rc = read_bytes_field(&cursor, end, client->round.mask.pairwise_seed[i], SECAGG_SEED_LEN);
+        if (state_version == 1 && rc == SECAGG_OK) {
+            memcpy(
+                client->round.mask.pairwise_base_seed[i],
+                client->round.mask.pairwise_seed[i],
+                SECAGG_SEED_LEN
+            );
+        }
+    }
+    if (state_version == 1) {
+        client->round.mask.pairwise_base_mask = peer_keys_registered;
     }
     if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, client->round.mask.round_id, SECAGG_ROUND_ID_LEN);
     if (rc == SECAGG_OK) rc = read_u32_field(&cursor, end, &shares_built);

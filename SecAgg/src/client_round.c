@@ -23,26 +23,16 @@ static int normalize_kem_shared_secret(
 ) {
     if (!raw_ss || !out || raw_ss_len == 0) return SECAGG_ERR_PARAM;
 
-    static const char label[] = "secagg-peer-kem";
-    crypto_generichash_state st;
-
-    if (crypto_generichash_init(&st, NULL, 0, SECAGG_SHARED_SECRET_LEN) != 0)
-        return SECAGG_ERR_CRYPTO;
-
-    if (crypto_generichash_update(&st,
-            (const unsigned char *)label,
-            (unsigned long long)(sizeof(label) - 1)) != 0)
-        return SECAGG_ERR_CRYPTO;
-
-    if (crypto_generichash_update(&st,
-            raw_ss,
-            (unsigned long long)raw_ss_len) != 0)
-        return SECAGG_ERR_CRYPTO;
-
-    if (crypto_generichash_final(&st, out, SECAGG_SHARED_SECRET_LEN) != 0)
-        return SECAGG_ERR_CRYPTO;
-
-    return SECAGG_OK;
+    static const uint8_t round_salt[SECAGG_ROUND_ID_LEN] = {
+        'k','e','m','-','n','o','r','m','-','v','1',0,0,0,0,0
+    };
+    return secagg_kdf(
+        out,
+        raw_ss,
+        raw_ss_len,
+        round_salt,
+        "secagg-peer-kem"
+    );
 }
 
 /* ── Keygen ────────────────────────────────────────────────────── */
@@ -288,6 +278,25 @@ int client_round_build_shares(secagg_client_round_t *cr) {
 }
 
 /* ── Mask update ───────────────────────────────────────────────── */
+
+int client_round_prepare_next_round(
+    secagg_client_round_t *cr,
+    const secagg_round_id_t round_id
+) {
+    if (!cr || !round_id) return SECAGG_ERR_PARAM;
+
+    for (int j = 0; j < SECAGG_MAX_CLIENTS; j++) {
+        shamir_share_free(cr->self_shares[j]);
+        shamir_share_free(cr->rec_shares[j]);
+        cr->self_shares[j] = NULL;
+        cr->rec_shares[j] = NULL;
+    }
+
+    memcpy(cr->round_id, round_id, SECAGG_ROUND_ID_LEN);
+    cr->shares_built = 0;
+    cr->update_masked = 0;
+    return masks_prepare_round(&cr->mask, round_id);
+}
 
 int client_round_mask_update(
     secagg_client_round_t *cr,

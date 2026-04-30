@@ -6,7 +6,11 @@
 int  secagg_crypto_init(void);
 
 /*
- * KDF: BLAKE2b(key=shared_secret, msg=round_id || context_label)
+ * KDF: HKDF-SHA-256 with:
+ *   salt = round_id
+ *   ikm  = key_material
+ *   info = context_label
+ *
  * out: SECAGG_SEED_LEN bytes
  */
 int secagg_kdf(

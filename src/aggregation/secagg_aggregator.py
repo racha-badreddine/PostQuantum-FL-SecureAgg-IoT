@@ -59,6 +59,7 @@ from src.aggregation._serialization import (
 )
 from src.aggregation.base import Aggregator, AggregationContext
 from src.aggregation.fedavg import FedAvgAggregator
+from src.parameter_layout import flatten_with_layout, unflatten_with_layout
 
 
 # ── Parameter serialisation helpers ───────────────────────────────────────────
@@ -70,23 +71,22 @@ def _flatten(params: list[np.ndarray]) -> tuple[np.ndarray, list[tuple]]:
         flat:   1-D float32 np.ndarray (contiguous).
         shapes: list of (shape, dtype) tuples for reconstruction.
     """
-    shapes = [(p.shape, p.dtype) for p in params]
-    flat = np.concatenate(
-        [p.astype(np.float32, copy=False).ravel() for p in params]
-    )
-    return np.ascontiguousarray(flat, dtype=np.float32), shapes
+    flat, layout = flatten_with_layout(params)
+    shapes = [(shape, np.dtype(dtype_str)) for shape, dtype_str, _ in layout]
+    return flat, shapes
 
 
 def _unflatten(flat: np.ndarray, shapes: list[tuple]) -> list[np.ndarray]:
     """Reconstruct a list of parameter arrays from a flat float32 vector."""
-    result: list[np.ndarray] = []
-    offset = 0
-    for shape, dtype in shapes:
-        n = int(np.prod(shape)) if shape else 1
-        chunk = flat[offset : offset + n].reshape(shape).astype(dtype)
-        result.append(chunk)
-        offset += n
-    return result
+    layout = tuple(
+        (
+            tuple(int(dim) for dim in shape),
+            np.dtype(dtype).str,
+            int(np.prod(shape, dtype=np.int64)) if shape else 1,
+        )
+        for shape, dtype in shapes
+    )
+    return unflatten_with_layout(flat, layout)
 
 
 def _round_id(server_round: int) -> bytes:
@@ -234,20 +234,23 @@ class SecAggAggregator(Aggregator):
         )
         cfg["secagg_server_auth_sig"] = self._sign_message(signable, self._server_auth_sk)
 
-    def _is_refresh_round(self, logical_round: int) -> bool:
+    def _is_key_round(self, logical_round: int) -> bool:
         if self._collect_keys_once:
             return int(logical_round) == 1
         return ((int(logical_round) - 1) % self._refresh_interval) == 0
 
+    def _is_kem_refresh_round(self, logical_round: int) -> bool:
+        return ((int(logical_round) - 1) % self._refresh_interval) == 0
+
+    def _is_refresh_round(self, logical_round: int) -> bool:
+        return self._is_kem_refresh_round(logical_round)
+
     def _phases_for_logical_round(self, logical_round: int) -> list[str]:
-        # Refresh rounds run the full 5-phase setup (keygen + KEM + shares + fit + reveal).
-        # Non-refresh rounds skip collect_keys: the client reconstructs its ML-KEM keypair
-        # from the persisted identity blob (from_identity), then goes straight into
-        # collect_kems.  The aggregator preserves _phase_public_keys and _client_identities
-        # across non-refresh rounds so peer public keys remain available for collect_kems.
-        if self._is_refresh_round(logical_round):
+        if self._is_key_round(logical_round):
             return ["collect_keys", "collect_kems", "collect_shares", "masked_fit", "collect_reveals"]
-        return ["collect_kems", "collect_shares", "masked_fit", "collect_reveals"]
+        if self._is_kem_refresh_round(logical_round):
+            return ["collect_kems", "collect_shares", "masked_fit", "collect_reveals"]
+        return ["collect_shares", "masked_fit", "collect_reveals"]
 
     def total_server_rounds(self, logical_rounds: int | None = None) -> int:
         rounds = int(logical_rounds if logical_rounds is not None else (self._num_logical_rounds or 0))
@@ -308,6 +311,16 @@ class SecAggAggregator(Aggregator):
             return mapped
         return self._norm_client_id(proxy_client_id)
 
+    def _active_bits_for_logical_round(self, logical_round: int) -> int:
+        active_clients = self._round_active_clients.get(int(logical_round), [])
+        if not active_clients:
+            return int((1 << self._n_clients) - 1)
+
+        bits = 0
+        for client_id in active_clients:
+            bits |= 1 << self._norm_client_id(client_id)
+        return bits
+
     def get_fit_config(self, client_id: int, server_round: int) -> dict:
         if not self._workflow_mode:
             return {}
@@ -340,9 +353,6 @@ class SecAggAggregator(Aggregator):
             state_blob = self._phase_client_states.get(client_id)
             if isinstance(state_blob, bytes) and state_blob:
                 cfg["secagg_client_state"] = state_blob
-            elif phase in {"collect_shares", "masked_fit", "collect_reveals"}:
-                cfg["secagg_skip"] = True
-                return cfg
         if phase == "collect_kems":
             cfg["secagg_peer_public_keys"] = encode_indexed_blobs(
                 [
@@ -379,7 +389,7 @@ class SecAggAggregator(Aggregator):
                 ]
             )
             cfg["secagg_peer_ids"] = encode_int_list(self._phase_peer_ids.get(client_id, []))
-            cfg["secagg_active_bits"] = int((1 << self._n_clients) - 1)
+            cfg["secagg_active_bits"] = self._active_bits_for_logical_round(logical_round)
             total = max(sum(self._client_example_counts), 1)
             cfg["secagg_weight_scale"] = float(self._client_example_counts[client_id] / total)
         elif phase == "collect_reveals":
@@ -569,7 +579,10 @@ class SecAggAggregator(Aggregator):
                 "secagg_protocol_aborted": True,
             }
             logical_round = self.logical_round(context.server_round)
-            self._clear_workflow_state(is_refresh=self._is_refresh_round(logical_round))
+            self._clear_workflow_state(
+                is_refresh=self._is_refresh_round(logical_round),
+                preserve_last_phase_stats=True,
+            )
             return None
         if self._active_server is None or self._active_shapes is None:
             raise RuntimeError("SecAgg reveal phase missing active server state")
@@ -603,7 +616,10 @@ class SecAggAggregator(Aggregator):
                 f"recovery failed ({exc}) - keeping previous global model for this round.",
                 flush=True,
             )
-            self._clear_workflow_state(is_refresh=self._is_refresh_round(logical_round))
+            self._clear_workflow_state(
+                is_refresh=self._is_refresh_round(logical_round),
+                preserve_last_phase_stats=True,
+            )
             return None
         shapes = self._active_shapes
         self._last_phase_stats = {
@@ -614,10 +630,17 @@ class SecAggAggregator(Aggregator):
             "secagg_protocol_aborted": False,
         }
         logical_round = self.logical_round(context.server_round)
-        self._clear_workflow_state(is_refresh=self._is_refresh_round(logical_round))
+        self._clear_workflow_state(
+            is_refresh=self._is_refresh_round(logical_round),
+            preserve_last_phase_stats=True,
+        )
         return _unflatten(recovered, shapes)
 
-    def _clear_workflow_state(self, is_refresh: bool = True) -> None:
+    def _clear_workflow_state(
+        self,
+        is_refresh: bool = True,
+        preserve_last_phase_stats: bool = False,
+    ) -> None:
         # Long-term identity material is intentionally retained across rounds.
         # Reuse rounds reconstruct the same client identity from ``secagg_identity``
         # and skip ``collect_keys`` entirely, while refresh rounds still rerun the
@@ -639,7 +662,8 @@ class SecAggAggregator(Aggregator):
         self._active_dropouts = []
         self._active_round_aborted = False
         self._phase_key_reuse_count = 0
-        self._last_phase_stats = {}
+        if not preserve_last_phase_stats:
+            self._last_phase_stats = {}
 
     def phase_stats(self, phase: str, num_results: int) -> dict[str, Any]:
         if not self._workflow_mode:

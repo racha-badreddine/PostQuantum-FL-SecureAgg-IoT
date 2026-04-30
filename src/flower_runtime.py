@@ -11,6 +11,11 @@ import torch
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 from sklearn.utils.class_weight import compute_class_weight
 
+from src.parameter_layout import (
+    infer_parameter_layout,
+    flatten_with_layout,
+    unflatten_with_layout,
+)
 from utils.model import TorchCNNClassifier, TorchLSTMClassifier, TorchMLPClassifier
 from src.aggregation._serialization import (
     decode_arrays,
@@ -112,19 +117,21 @@ def set_model_parameters(model, parameters: list[np.ndarray]) -> None:
 
 
 def flatten_parameters(parameters: list[np.ndarray]) -> tuple[np.ndarray, list[tuple[Any, Any]]]:
-    shapes = [(p.shape, p.dtype) for p in parameters]
-    flat = np.concatenate([p.astype(np.float32, copy=False).ravel() for p in parameters])
-    return np.ascontiguousarray(flat, dtype=np.float32), shapes
+    flat, layout = flatten_with_layout(parameters)
+    shapes = [(shape, np.dtype(dtype_str)) for shape, dtype_str, _ in layout]
+    return flat, shapes
 
 
 def unflatten_parameters(flat: np.ndarray, shapes: list[tuple[Any, Any]]) -> list[np.ndarray]:
-    restored: list[np.ndarray] = []
-    offset = 0
-    for shape, dtype in shapes:
-        n = int(np.prod(shape)) if shape else 1
-        restored.append(flat[offset: offset + n].reshape(shape).astype(dtype))
-        offset += n
-    return restored
+    layout = tuple(
+        (
+            tuple(int(dim) for dim in shape),
+            np.dtype(dtype).str,
+            int(np.prod(shape, dtype=np.int64)) if shape else 1,
+        )
+        for shape, dtype in shapes
+    )
+    return unflatten_with_layout(flat, layout)
 
 
 def scale_class_weights(raw_weights: np.ndarray, power: float, clip_max: float | None) -> np.ndarray:
@@ -290,6 +297,8 @@ class TorchFlowerClient(fl.client.NumPyClient):
         )
         # SCAFFOLD: per-client control variate c_i (same shape as model params)
         self._scaffold_c_i: list[np.ndarray] | None = None
+        self._secagg_round_states: dict[int, Any] = {}
+        self._secagg_persistent_state: Any | None = None
 
     def get_parameters(self, config: dict[str, Any]) -> list[np.ndarray]:
         return get_model_parameters(self.model)
@@ -454,8 +463,15 @@ class TorchFlowerClient(fl.client.NumPyClient):
         if bool(config.get("secagg_skip", False)):
             return parameters, len(self.y_client), {"client_id": float(self.cid)}
         state_blob = config.get("secagg_client_state", b"")
-        state = None if not isinstance(state_blob, bytes) or not state_blob else SecAggClientState.import_state(state_blob)
         identity_blob = config.get("secagg_identity", b"")
+        state = self._secagg_round_states.get(logical_round)
+        if state is None:
+            state = self._secagg_persistent_state
+        imported_state_from_blob = False
+        if state is None and isinstance(state_blob, bytes) and state_blob:
+            state = SecAggClientState.import_state(state_blob)
+            imported_state_from_blob = True
+            self._secagg_persistent_state = state
 
         def _metric_bundle(
             *,
@@ -497,18 +513,17 @@ class TorchFlowerClient(fl.client.NumPyClient):
                     round_id=round_id,
                 )
             )
+            self._secagg_round_states[logical_round] = state
+            self._secagg_persistent_state = state
             sign_pk, box_pk = state.get_public_keys()
-            state_out = state.export_state()
             identity_out = identity_blob if reused_identity else state.export_identity()
             return parameters, len(self.y_client), {
                 "secagg_sign_pk": sign_pk,
                 "secagg_box_pk": box_pk,
                 "secagg_identity": identity_out,
-                "secagg_client_state": state_out,
                 **_metric_bundle(
                     control_up=len(sign_pk) + len(box_pk),
                     control_down=len(identity_blob) if isinstance(identity_blob, bytes) else 0,
-                    state_up=len(state_out),
                     key_reused=reused_identity,
                     phase_ms=(time.perf_counter() - phase_t0) * 1000.0,
                 ),
@@ -524,6 +539,8 @@ class TorchFlowerClient(fl.client.NumPyClient):
                     round_id=round_id,
                     identity_data=identity_blob,
                 )
+                self._secagg_round_states[logical_round] = state
+                self._secagg_persistent_state = state
             elif bool(self.config.get("simulate_dropout", False)):
                 return self._dropout_result(parameters, logical_round)
             else:
@@ -552,6 +569,8 @@ class TorchFlowerClient(fl.client.NumPyClient):
 
             peer_kems_blob = encode_indexed_blobs(peer_kems)
             peer_ids_blob = encode_int_list(sorted(peer_ids))
+            self._secagg_round_states[logical_round] = state
+            self._secagg_persistent_state = state
             state_out = state.export_state()
             return parameters, len(self.y_client), {
                 "secagg_peer_kems": peer_kems_blob,
@@ -561,13 +580,14 @@ class TorchFlowerClient(fl.client.NumPyClient):
                     control_up=len(peer_kems_blob) + len(peer_ids_blob),
                     control_down=len(peer_keys_blob),
                     state_up=len(state_out),
-                    state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+                    state_down=len(state_blob) if imported_state_from_blob and isinstance(state_blob, bytes) else 0,
                     phase_ms=(time.perf_counter() - phase_t0) * 1000.0,
                 ),
             }
 
         if phase == "collect_shares":
             phase_t0 = time.perf_counter()
+            state.prepare_next_round(round_id)
             inbound_peer_kems = config.get("secagg_inbound_peer_kems", b"")
             peer_ids = decode_int_list(config.get("secagg_peer_ids", b""))
             for peer_id, kem_ct in decode_indexed_blobs(inbound_peer_kems):
@@ -584,6 +604,8 @@ class TorchFlowerClient(fl.client.NumPyClient):
             ]
             self_shares_blob = encode_indexed_blobs(self_shares)
             recovery_shares_blob = encode_indexed_blobs(recovery_shares)
+            self._secagg_round_states[logical_round] = state
+            self._secagg_persistent_state = state
             state_out = state.export_state()
             return parameters, len(self.y_client), {
                 "secagg_self_shares": self_shares_blob,
@@ -593,7 +615,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
                     control_up=len(self_shares_blob) + len(recovery_shares_blob),
                     control_down=len(inbound_peer_kems) if isinstance(inbound_peer_kems, bytes) else 0,
                     state_up=len(state_out),
-                    state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+                    state_down=len(state_blob) if imported_state_from_blob and isinstance(state_blob, bytes) else 0,
                     phase_ms=(time.perf_counter() - phase_t0) * 1000.0,
                 ),
             }
@@ -615,15 +637,20 @@ class TorchFlowerClient(fl.client.NumPyClient):
             ]
             self_reveals_blob = encode_indexed_blobs(self_reveals)
             recovery_reveals_blob = encode_indexed_blobs(recovery_reveals)
+            self._secagg_round_states[logical_round] = state
+            self._secagg_persistent_state = state
+            state_out = state.export_state()
             return parameters, len(self.y_client), {
                 "secagg_self_reveals": self_reveals_blob,
                 "secagg_recovery_reveals": recovery_reveals_blob,
+                "secagg_client_state": state_out,
                 **_metric_bundle(
                     control_up=len(self_reveals_blob) + len(recovery_reveals_blob),
                     control_down=(
                         (len(self_targets_blob) if isinstance(self_targets_blob, bytes) else 0)
                         + (len(recovery_targets_blob) if isinstance(recovery_targets_blob, bytes) else 0)
                     ),
+                    state_up=len(state_out),
                     state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
                     phase_ms=(time.perf_counter() - phase_t0) * 1000.0,
                 ),
@@ -684,18 +711,17 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 "effective_batch_size": float(self.model.batch_size),
             }
 
-        state_out = state.export_state()
+        self._secagg_round_states[logical_round] = state
+        self._secagg_persistent_state = state
         return masked_params, len(y_fit), {
             "best_val_loss": float(fit_summary["best_val_loss"]),
             "best_epoch": float(fit_summary["best_epoch"]),
-            "secagg_client_state": state_out,
             **_metric_bundle(
                 control_down=(
                     (len(inbound_self_shares) if isinstance(inbound_self_shares, bytes) else 0)
                     + (len(inbound_recovery_shares) if isinstance(inbound_recovery_shares, bytes) else 0)
                 ),
-                state_up=len(state_out),
-                state_down=len(state_blob) if isinstance(state_blob, bytes) else 0,
+                state_down=len(state_blob) if imported_state_from_blob and isinstance(state_blob, bytes) else 0,
                 phase_ms=(time.perf_counter() - phase_t0) * 1000.0,
             ),
             **resource_metrics,

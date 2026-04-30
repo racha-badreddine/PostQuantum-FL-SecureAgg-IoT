@@ -150,6 +150,12 @@ if _LIB_PATH is not None:
         _lib.secagg_client_build_shares.argtypes = [ctypes.c_void_p]
         _lib.secagg_client_build_shares.restype = ctypes.c_int
 
+        _lib.secagg_client_prepare_next_round.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+        ]
+        _lib.secagg_client_prepare_next_round.restype = ctypes.c_int
+
         for fn_name in ("secagg_client_export_self_share", "secagg_client_export_recovery_share"):
             fn = getattr(_lib, fn_name)
             fn.argtypes = [
@@ -613,6 +619,14 @@ class SecAggClientState:
 
     def build_shares(self) -> None:
         _check_rc(_lib.secagg_client_build_shares(self._handle), "secagg_client_build_shares")
+
+    def prepare_next_round(self, round_id: bytes) -> None:
+        if len(round_id) != 16:
+            raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
+        _check_rc(
+            _lib.secagg_client_prepare_next_round(self._handle, round_id),
+            "secagg_client_prepare_next_round",
+        )
 
     def export_self_share(self, recipient_id: int) -> bytes:
         ptr = ctypes.c_void_p()

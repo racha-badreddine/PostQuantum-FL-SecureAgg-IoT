@@ -9,6 +9,9 @@ import numpy as np
 import pandas as pd
 
 
+_ROW_COUNT_CACHE: dict[tuple[str, int, int], int] = {}
+
+
 @dataclass(frozen=True)
 class DatasetSplit:
 	train_files: list[Path]
@@ -47,8 +50,41 @@ def load_csv(path: str | Path, usecols: Sequence[str] | None = None) -> pd.DataF
 
 
 def count_rows(path: str | Path) -> int:
-	with open(path, "r", encoding="utf-8") as handle:
-		return max(0, sum(1 for _ in handle) - 1)
+	resolved = Path(path).resolve()
+	stat = resolved.stat()
+	cache_key = (str(resolved), stat.st_mtime_ns, stat.st_size)
+	cached = _ROW_COUNT_CACHE.get(cache_key)
+	if cached is not None:
+		return cached
+
+	with resolved.open("r", encoding="utf-8") as handle:
+		count = max(0, sum(1 for _ in handle) - 1)
+	_ROW_COUNT_CACHE.clear()
+	_ROW_COUNT_CACHE[cache_key] = count
+	return count
+
+
+def _sample_rows_from_file(
+	path: str | Path,
+	n_rows: int,
+	total_rows: int,
+	random_state: int,
+	usecols: Sequence[str] | None = None,
+) -> pd.DataFrame:
+	if n_rows <= 0:
+		return pd.DataFrame()
+	if n_rows >= total_rows:
+		return pd.read_csv(path, usecols=usecols)
+
+	rng = np.random.default_rng(random_state)
+	selected = set(int(idx) for idx in rng.choice(total_rows, size=n_rows, replace=False))
+
+	def _skiprows(line_idx: int) -> bool:
+		if line_idx == 0:
+			return False
+		return (line_idx - 1) not in selected
+
+	return pd.read_csv(path, usecols=usecols, skiprows=_skiprows)
 
 
 def _allocate_samples_per_file(row_counts: list[int], sample_size: int) -> list[int]:
@@ -90,11 +126,15 @@ def sample_rows_from_files(
 		n_rows = alloc[idx]
 		if n_rows <= 0:
 			continue
-		df = pd.read_csv(file, usecols=usecols)
-		if n_rows >= len(df):
-			parts.append(df)
-		else:
-			parts.append(df.sample(n=n_rows, random_state=int(rng.integers(0, 1_000_000_000))))
+		parts.append(
+			_sample_rows_from_file(
+				path=file,
+				n_rows=n_rows,
+				total_rows=row_counts[idx],
+				random_state=int(rng.integers(0, 1_000_000_000)),
+				usecols=usecols,
+			)
+		)
 
 	if not parts:
 		raise ValueError("Sampling produced no rows")
