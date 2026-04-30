@@ -69,6 +69,14 @@ class AggregatingFedAvg(FedAvg):
         self._state = state
         self._latest_parameters: Parameters | None = None
 
+    def _verbose_logging(self) -> bool:
+        return bool(self._state.config.get("verbose_system_logging", True))
+
+    def _log_server_event(self, message: str) -> None:
+        if not self._verbose_logging():
+            return
+        print(message, flush=True)
+
     def _active_client_ids_for_round(self, logical_round: int) -> list[int]:
         cfg = self._state.config
         if not bool(cfg.get("simulate_dropout", False)):
@@ -102,6 +110,16 @@ class AggregatingFedAvg(FedAvg):
         active_ids = self._active_client_ids_for_round(logical_round)
         if isinstance(self.aggregator, SecAggAggregator):
             self.aggregator.set_round_active_clients(logical_round, active_ids)
+        phase_name = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+        active_suffix = (
+            f" active_ids={active_ids}"
+            if bool(self._state.config.get('log_active_client_ids', True))
+            else f" active_count={len(active_ids)}"
+        )
+        self._log_server_event(
+            f"[dispatch] server_round={server_round:03d} logical_round={logical_round:03d} "
+            f"phase={phase_name} sampled_clients={len(fit_pairs)}{active_suffix}"
+        )
         result = []
         for proxy, fit_ins in fit_pairs:
             client_id = _resolve_proxy_id(proxy)
@@ -113,6 +131,10 @@ class AggregatingFedAvg(FedAvg):
             if extra:
                 merged = {**fit_ins.config, **extra}
                 fit_ins = FitIns(fit_ins.parameters, merged)
+            self._log_server_event(
+                f"[dispatch] server_round={server_round:03d} logical_round={logical_round:03d} "
+                f"phase={phase_name} -> client={client_id:02d}"
+            )
             result.append((proxy, fit_ins))
         return result
 
@@ -125,6 +147,16 @@ class AggregatingFedAvg(FedAvg):
         _failures: list[BaseException] | list[tuple[ClientProxy, FitRes]],
     ):
         if not results:
+            secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+            logical_round = (
+                self.aggregator.logical_round(server_round)
+                if isinstance(self.aggregator, SecAggAggregator)
+                else server_round
+            )
+            self._log_server_event(
+                f"[aggregate] server_round={server_round:03d} logical_round={logical_round:03d} "
+                f"phase={secagg_phase} no_results=1"
+            )
             return None, {}
 
         sampled_results = results
@@ -136,6 +168,16 @@ class AggregatingFedAvg(FedAvg):
         dropped_results = len(sampled_results) - len(active_results)
         results = active_results
         if not results:
+            secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+            logical_round = (
+                self.aggregator.logical_round(server_round)
+                if isinstance(self.aggregator, SecAggAggregator)
+                else server_round
+            )
+            self._log_server_event(
+                f"[aggregate] server_round={server_round:03d} logical_round={logical_round:03d} "
+                f"phase={secagg_phase} all_clients_dropped=1 sampled={len(sampled_results)}"
+            )
             return self._latest_parameters, {"dropped_out_clients": float(dropped_results)}
 
         # Let each aggregator inspect per-client metrics before aggregating
@@ -167,6 +209,16 @@ class AggregatingFedAvg(FedAvg):
         secagg_client_phase_ms = (
             sum(float(fit_res.metrics.get("secagg_phase_client_ms", 0.0)) for _, fit_res in results)
             / max(len(results), 1)
+        )
+        logical_round = (
+            self.aggregator.logical_round(server_round)
+            if isinstance(self.aggregator, SecAggAggregator)
+            else server_round
+        )
+        self._log_server_event(
+            f"[aggregate] server_round={server_round:03d} logical_round={logical_round:03d} "
+            f"phase={secagg_phase} received={len(results)} sampled={len(sampled_results)} "
+            f"dropped={dropped_results} client_ids={client_ids} total_examples={sum(weights)}"
         )
         comm_cost_bytes = (
             model_comm_cost_bytes
@@ -245,7 +297,7 @@ class AggregatingFedAvg(FedAvg):
         if total_energy_mj is not None:
             extra_log += f" energy={total_energy_mj/1000:.1f}J"
         print(
-            f"[round {server_round:03d}] phase={secagg_phase} "
+            f"[round {server_round:03d}] logical_round={logical_round:03d} phase={secagg_phase} "
             f"agg_latency={aggregation_latency_s*1000:.1f}ms "
             f"client_phase={secagg_client_phase_ms:.1f}ms "
             f"comm_total={comm_cost_bytes/1024:.1f}KB "

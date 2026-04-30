@@ -284,6 +284,9 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"device_heterogeneity": True,      # enable profile-based simulation
 		"simulate_dropout": False,          # True → unavailable clients raise & are counted as failures
 		"device_distribution": None,        # null = DEFAULT_DISTRIBUTION; or list of [name, weight] pairs
+		"verbose_system_logging": True,
+		"log_active_client_ids": True,
+		"log_client_phase_details": True,
 	}
 
 	cfg = {**defaults, **loaded}
