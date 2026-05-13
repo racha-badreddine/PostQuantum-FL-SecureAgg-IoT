@@ -4,7 +4,9 @@ artifacts/
 
 # Python caches
 __pycache__/
+**/__pycache__/
 *.py[cod]
+*.pyc.*
 *.pyd
 *.so
 .pytest_cache/
@@ -24,9 +26,11 @@ desktop.ini
 *.log
 *.tmp
 *.temp
+*.tmp*
 
 # Local test/runtime scratch
 artifacts/test_tmp/
+configs/*_tmp.json
 
 # Native SecAgg build outputs
 SecAgg/build/
