@@ -22,3 +22,8 @@ clientapp = "src.client_app:app"
 
 [tool.flwr.app.config]
 config_path = "./configs/app_config_initial.json"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["artifacts", ".pytest_cache", ".venv"]
+cache_dir = ".tmp_pytest_cache"

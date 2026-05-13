@@ -10,6 +10,7 @@ from SecAgg.python_bindings.secagg_ctypes import SecAggClientState, is_available
 from src.aggregation._serialization import decode_indexed_blobs, decode_int_list, encode_indexed_blobs, encode_int_list
 from src.aggregation.base import AggregationContext
 from src.aggregation.secagg_aggregator import SecAggAggregator, _flatten, _round_id, _unflatten
+from src.server_app import _resolve_proxy_id
 
 if "flwr" not in sys.modules:
     flwr_stub = types.ModuleType("flwr")
@@ -33,7 +34,7 @@ def _context(client_ids: list[int], server_round: int) -> AggregationContext:
 
 def test_normalize_config_rejects_secagg_over_native_client_limit() -> None:
     cfg = {
-        "aggregation": "secagg",
+        "aggregation": "pqsecagg",
         "num_rounds": 1,
         "num_clients": 11,
         "local_epochs": 1,
@@ -46,7 +47,32 @@ def test_normalize_config_rejects_secagg_over_native_client_limit() -> None:
         normalize_config(cfg, config_path="dummy.json")
 
 
-@pytest.mark.skipif(not is_available(), reason="SecAgg C library not built")
+def test_normalize_config_accepts_secagg_alias_and_canonicalizes_to_pqsecagg() -> None:
+    cfg = {
+        "aggregation": "secagg",
+        "num_rounds": 1,
+        "num_clients": 10,
+        "local_epochs": 1,
+        "sample_size_mode": "fixed",
+        "test_size": 0.2,
+        "secagg_refresh_interval": 10,
+    }
+
+    normalized = normalize_config(cfg, config_path="dummy.json")
+    assert normalized["aggregation"] == "pqsecagg"
+
+
+def test_resolve_proxy_id_prefers_partition_id_over_node_id() -> None:
+    proxy = types.SimpleNamespace(partition_id=4, node_id=123456789)
+    assert _resolve_proxy_id(proxy) == 4
+
+
+def test_resolve_proxy_id_falls_back_to_raw_node_id_when_partition_id_is_missing() -> None:
+    proxy = types.SimpleNamespace(node_id=123456789)
+    assert _resolve_proxy_id(proxy, num_clients=7) == 123456789
+
+
+@pytest.mark.skipif(not is_available(), reason="PQSecAgg C library not built")
 def test_workflow_mode_secagg_dropout_round_recovers_expected_sum() -> None:
     n_clients = 8
     logical_round = 1
@@ -194,7 +220,7 @@ def test_workflow_mode_secagg_dropout_round_recovers_expected_sum() -> None:
             assert stats["secagg_protocol_aborted"] is False
 
 
-@pytest.mark.skipif(not is_available(), reason="SecAgg C library not built")
+@pytest.mark.skipif(not is_available(), reason="PQSecAgg C library not built")
 def test_workflow_mode_secagg_reuses_kem_state_between_refresh_rounds() -> None:
     n_clients = 8
     update_len = 4

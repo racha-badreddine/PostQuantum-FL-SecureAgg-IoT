@@ -6,7 +6,7 @@
   "batch_size": 32,
   "learning_rate": 0.001,
   "scheduler": "none",
-  "aggregation": "secagg",
+  "aggregation": "pqsecagg",
   "partition": "device_group",
   "class_weight_power": 0.5,
   "class_weight_clip_max": 50.0,

@@ -1,13 +1,12 @@
 """Aggregation backends for the FL pipeline.
 
-Swap guide — one line in server_app.py (or via config key "aggregation"):
-─────────────────────────────────────────────────────────────────────────
-    "aggregation": "fedavg"      FedAvgAggregator    — classical baseline
-    "aggregation": "fedmedian"   FedMedianAggregator — Byzantine-robust
-    "aggregation": "fedprox"     FedProxAggregator   — non-IID optimization
-    "aggregation": "scaffold"    ScaffoldAggregator  — variance reduction
-    "aggregation": "secagg"      SecAggAggregator    — PQ secure aggregation
-                                   ML-KEM-768 + ML-DSA-65 + Shamir + XChaCha20
+Swap guide -- one line in server_app.py (or via config key "aggregation"):
+    "aggregation": "fedavg"      FedAvgAggregator    -- classical baseline
+    "aggregation": "fedmedian"   FedMedianAggregator -- Byzantine-robust
+    "aggregation": "fedprox"     FedProxAggregator   -- non-IID optimization
+    "aggregation": "scaffold"    ScaffoldAggregator  -- variance reduction
+    "aggregation": "pqsecagg"    SecAggAggregator    -- PQ secure aggregation
+    "aggregation": "secagg"      SecAggAggregator    -- compatibility alias
 """
 
 from src.aggregation.base import Aggregator, AggregationContext

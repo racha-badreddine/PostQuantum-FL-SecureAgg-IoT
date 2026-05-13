@@ -290,15 +290,18 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 	}
 
 	cfg = {**defaults, **loaded}
-	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold", "secagg"}
+	cfg["aggregation"] = str(cfg["aggregation"]).lower()
+	if cfg["aggregation"] == "secagg":
+		cfg["aggregation"] = "pqsecagg"
+	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold", "pqsecagg"}
 	if cfg["aggregation"] not in _valid_aggregations:
 		raise ValueError(f"aggregation must be one of: {', '.join(sorted(_valid_aggregations))}")
 	if int(cfg["num_rounds"]) <= 0:
 		raise ValueError("num_rounds must be > 0")
 	if int(cfg["num_clients"]) <= 1:
 		raise ValueError("num_clients must be > 1")
-	if str(cfg["aggregation"]).lower() == "secagg" and int(cfg["num_clients"]) > 10:
-		raise ValueError("secagg currently supports at most 10 clients")
+	if cfg["aggregation"] == "pqsecagg" and int(cfg["num_clients"]) > 10:
+		raise ValueError("pqsecagg currently supports at most 10 clients")
 	if int(cfg["local_epochs"]) <= 0:
 		raise ValueError("local_epochs must be > 0")
 	if str(cfg["sample_size_mode"]).lower() not in {"fixed", "auto"}:

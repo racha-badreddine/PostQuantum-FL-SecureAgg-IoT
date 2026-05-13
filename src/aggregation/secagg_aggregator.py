@@ -94,13 +94,28 @@ def _round_id(server_round: int) -> bytes:
     return hashlib.sha256(struct.pack("<Q", server_round)).digest()[:16]
 
 
+def _encode_client_blob_map(items: dict[int, bytes]) -> bytes:
+    return encode_indexed_blobs(
+        [(int(client_id), blob) for client_id, blob in sorted(items.items()) if isinstance(blob, bytes)]
+    )
+
+
+def _encode_client_int_list_map(items: dict[int, list[int]]) -> bytes:
+    return encode_indexed_blobs(
+        [
+            (int(client_id), encode_int_list([int(value) for value in values]))
+            for client_id, values in sorted(items.items())
+        ]
+    )
+
+
 # ── SecAgg Aggregator ──────────────────────────────────────────────────────────
 
 class SecAggAggregator(Aggregator):
     """Post-quantum secure aggregation using the SecAgg C library.
 
     Drop-in replacement for FedAvgAggregator.  Select via config:
-        "aggregation": "secagg"
+        "aggregation": "pqsecagg"
 
     Requires the SecAgg shared library to be built:
         cd SecAgg && cmake -B build && cmake --build build
@@ -167,20 +182,20 @@ class SecAggAggregator(Aggregator):
                 self._lib_ok = True
                 self._load_server_auth_material()
                 print(
-                    "[SecAggAggregator] C library loaded. "
+                    "[PQSecAgg] C library loaded. "
                     "Protocol: ML-KEM-768 + ML-DSA-65 + Shamir + XChaCha20-Poly1305",
                     flush=True,
                 )
             else:
                 print(
-                    "[SecAggAggregator] WARNING: C library not found — "
+                    "[PQSecAgg] WARNING: C library not found — "
                     "falling back to FedAvg.\n"
                     "  Build: cd SecAgg && cmake -B build && cmake --build build",
                     flush=True,
                 )
         except ImportError as exc:
             print(
-                f"[SecAggAggregator] WARNING: import failed ({exc}) — "
+                f"[PQSecAgg] WARNING: import failed ({exc}) — "
                 "falling back to FedAvg.",
                 flush=True,
             )
@@ -254,6 +269,8 @@ class SecAggAggregator(Aggregator):
 
     def total_server_rounds(self, logical_rounds: int | None = None) -> int:
         rounds = int(logical_rounds if logical_rounds is not None else (self._num_logical_rounds or 0))
+        if not self._workflow_mode:
+            return rounds
         total = 0
         for logical_round in range(1, rounds + 1):
             total += len(self._phases_for_logical_round(logical_round))
@@ -349,10 +366,12 @@ class SecAggAggregator(Aggregator):
         if phase == "collect_reveals" and self._active_round_aborted:
             cfg["secagg_skip"] = True
             return cfg
-        if phase not in {"collect_keys", "collect_kems"}:
+        if phase != "collect_keys":
             state_blob = self._phase_client_states.get(client_id)
             if isinstance(state_blob, bytes) and state_blob:
                 cfg["secagg_client_state"] = state_blob
+            if self._phase_client_states:
+                cfg["secagg_all_client_states"] = _encode_client_blob_map(self._phase_client_states)
         if phase == "collect_kems":
             cfg["secagg_peer_public_keys"] = encode_indexed_blobs(
                 [
@@ -371,6 +390,20 @@ class SecAggAggregator(Aggregator):
                 ]
             )
             cfg["secagg_peer_ids"] = encode_int_list(self._phase_peer_ids.get(client_id, []))
+            cfg["secagg_all_inbound_peer_kems"] = _encode_client_blob_map(
+                {
+                    recipient_id: encode_indexed_blobs(
+                        [
+                            (sender_id, blob)
+                            for sender_id, entries in self._phase_peer_kems.items()
+                            for target_id, blob in entries
+                            if target_id == recipient_id
+                        ]
+                    )
+                    for recipient_id in range(self._n_clients)
+                }
+            )
+            cfg["secagg_all_peer_ids"] = _encode_client_int_list_map(self._phase_peer_ids)
         elif phase == "masked_fit":
             cfg["secagg_inbound_self_shares"] = encode_indexed_blobs(
                 [
@@ -389,13 +422,42 @@ class SecAggAggregator(Aggregator):
                 ]
             )
             cfg["secagg_peer_ids"] = encode_int_list(self._phase_peer_ids.get(client_id, []))
+            cfg["secagg_all_inbound_self_shares"] = _encode_client_blob_map(
+                {
+                    recipient_id: encode_indexed_blobs(
+                        [
+                            (owner_id, blob)
+                            for owner_id, entries in self._phase_self_shares.items()
+                            for target_id, blob in entries
+                            if target_id == recipient_id
+                        ]
+                    )
+                    for recipient_id in range(self._n_clients)
+                }
+            )
+            cfg["secagg_all_inbound_recovery_shares"] = _encode_client_blob_map(
+                {
+                    recipient_id: encode_indexed_blobs(
+                        [
+                            (owner_id, blob)
+                            for owner_id, entries in self._phase_recovery_shares.items()
+                            for target_id, blob in entries
+                            if target_id == recipient_id
+                        ]
+                    )
+                    for recipient_id in range(self._n_clients)
+                }
+            )
+            cfg["secagg_all_peer_ids"] = _encode_client_int_list_map(self._phase_peer_ids)
             cfg["secagg_active_bits"] = self._active_bits_for_logical_round(logical_round)
+            cfg["secagg_total_examples"] = int(max(sum(self._client_example_counts), 1))
             total = max(sum(self._client_example_counts), 1)
             cfg["secagg_weight_scale"] = float(self._client_example_counts[client_id] / total)
         elif phase == "collect_reveals":
             cfg["secagg_self_reveal_targets"] = encode_int_list(self._active_survivors)
             cfg["secagg_recovery_reveal_targets"] = encode_int_list(self._active_dropouts)
             cfg["secagg_peer_ids"] = encode_int_list(self._phase_peer_ids.get(client_id, []))
+            cfg["secagg_all_peer_ids"] = _encode_client_int_list_map(self._phase_peer_ids)
         self._attach_server_control_signature(client_id, cfg)
         return cfg
 
@@ -497,7 +559,7 @@ class SecAggAggregator(Aggregator):
         except RuntimeError as exc:
             # Protocol abort (e.g. threshold not met) → fall back gracefully
             print(
-                f"[SecAggAggregator] round {context.server_round}: "
+                f"[PQSecAgg] round {context.server_round}: "
                 f"protocol error ({exc}) — falling back to FedAvg.",
                 flush=True,
             )
@@ -545,7 +607,7 @@ class SecAggAggregator(Aggregator):
             }
             logical_round = self.logical_round(context.server_round)
             print(
-                f"[SecAggAggregator] logical_round {logical_round}: "
+                f"[PQSecAgg] logical_round {logical_round}: "
                 f"finalize_round failed ({exc}) - keeping previous global model for this round.",
                 flush=True,
             )
@@ -585,7 +647,7 @@ class SecAggAggregator(Aggregator):
             )
             return None
         if self._active_server is None or self._active_shapes is None:
-            raise RuntimeError("SecAgg reveal phase missing active server state")
+            raise RuntimeError("PQSecAgg reveal phase missing active server state")
 
         for target_id in self._active_survivors:
             for entries in self._phase_self_reveals.values():
@@ -612,7 +674,7 @@ class SecAggAggregator(Aggregator):
             }
             logical_round = self.logical_round(context.server_round)
             print(
-                f"[SecAggAggregator] logical_round {logical_round}: "
+                f"[PQSecAgg] logical_round {logical_round}: "
                 f"recovery failed ({exc}) - keeping previous global model for this round.",
                 flush=True,
             )
@@ -650,12 +712,15 @@ class SecAggAggregator(Aggregator):
         # next logical round no longer has the identity/public-key state needed to
         # rebuild peer KEM exchange deterministically.
         self._phase_peer_kems = {}
-        self._phase_peer_ids = {}
         self._phase_self_shares = {}
         self._phase_recovery_shares = {}
-        self._phase_client_states = {}
         self._phase_self_reveals = {}
         self._phase_recovery_reveals = {}
+        # Reuse rounds need the prior peer topology and serialized client
+        # state so clients can advance directly into share generation
+        # without rerunning key/KEM collection. Refresh rounds will naturally
+        # overwrite these maps during the next collect_kems/collect_shares
+        # cycle, so eagerly clearing them here only breaks cross-round reuse.
         self._active_server = None
         self._active_shapes = None
         self._active_survivors = []
@@ -705,8 +770,8 @@ class SecAggAggregator(Aggregator):
 
         # Phase 1: key exchange
         print(
-            f"[SecAggAggregator] round {server_round:03d}: "
-            f"running SecAgg setup for {self._n_clients} clients "
+            f"[PQSecAgg] round {server_round:03d}: "
+            f"running PQSecAgg setup for {self._n_clients} clients "
             f"({len(received_ids)} active) ...",
             flush=True,
         )
@@ -722,8 +787,8 @@ class SecAggAggregator(Aggregator):
         aggregate_sum = sim.recover()
 
         print(
-            f"[SecAggAggregator] round {server_round:03d}: "
-            "SecAgg recovery complete — masks cancelled, aggregate verified.",
+            f"[PQSecAgg] round {server_round:03d}: "
+            "PQSecAgg recovery complete — masks cancelled, aggregate verified.",
             flush=True,
         )
         return aggregate_sum

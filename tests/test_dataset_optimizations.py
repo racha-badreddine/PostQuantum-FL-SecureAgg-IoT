@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-import shutil
+import uuid
 
 import pandas as pd
 
@@ -9,10 +9,10 @@ from utils.dataset import count_rows, sample_rows_from_files
 
 
 def _make_local_tmp_dir(test_name: str) -> Path:
-    root = Path(__file__).resolve().parents[1] / "artifacts" / "test_tmp" / test_name
-    if root.exists():
-        shutil.rmtree(root)
-    root.mkdir(parents=True, exist_ok=True)
+    parent = Path(__file__).resolve().parents[1] / ".tmp_pytest_scratch"
+    parent.mkdir(parents=True, exist_ok=True)
+    root = parent / f"{test_name}_{uuid.uuid4().hex}"
+    root.mkdir()
     return root
 
 

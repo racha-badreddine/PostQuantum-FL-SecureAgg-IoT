@@ -476,7 +476,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
 
     def _fit_secagg(self, parameters: list[np.ndarray], config: dict[str, Any], heterogeneity_on: bool):
         if SecAggClientState is None:
-            raise RuntimeError("SecAgg client bindings are unavailable")
+            raise RuntimeError("PQSecAgg client bindings are unavailable")
 
         phase = str(config.get("secagg_phase", "")).lower()
         logical_round = int(config["secagg_logical_round"])
@@ -509,16 +509,29 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 message="skipped_by_server=1",
             )
             return parameters, len(self.y_client), {"client_id": float(self.cid)}
-        state_blob = config.get("secagg_client_state", b"")
+
+        def _select_self_blob(single_key: str, all_key: str) -> bytes:
+            all_blob = config.get(all_key, b"")
+            if isinstance(all_blob, bytes) and all_blob:
+                for target_id, payload in decode_indexed_blobs(all_blob):
+                    if int(target_id) == int(self.cid):
+                        return bytes(payload)
+            blob = config.get(single_key, b"")
+            return bytes(blob) if isinstance(blob, bytes) else b""
+
+        state_blob = _select_self_blob("secagg_client_state", "secagg_all_client_states")
         identity_blob = config.get("secagg_identity", b"")
-        state = self._secagg_round_states.get(logical_round)
-        if state is None:
-            state = self._secagg_persistent_state
         imported_state_from_blob = False
-        if state is None and isinstance(state_blob, bytes) and state_blob:
+        state = None
+        if isinstance(state_blob, bytes) and state_blob:
             state = SecAggClientState.import_state(state_blob)
             imported_state_from_blob = True
+            self._secagg_round_states[logical_round] = state
             self._secagg_persistent_state = state
+        if state is None:
+            state = self._secagg_round_states.get(logical_round)
+        if state is None:
+            state = self._secagg_persistent_state
 
         def _metric_bundle(
             *,
@@ -570,6 +583,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
             self._secagg_persistent_state = state
             sign_pk, box_pk = state.get_public_keys()
             identity_out = identity_blob if reused_identity else state.export_identity()
+            state_out = state.export_state()
             phase_ms = (time.perf_counter() - phase_t0) * 1000.0
             self._log_client_event(
                 logical_round=logical_round,
@@ -584,9 +598,11 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 "secagg_sign_pk": sign_pk,
                 "secagg_box_pk": box_pk,
                 "secagg_identity": identity_out,
+                "secagg_client_state": state_out,
                 **_metric_bundle(
                     control_up=len(sign_pk) + len(box_pk),
                     control_down=len(identity_blob) if isinstance(identity_blob, bytes) else 0,
+                    state_up=len(state_out),
                     key_reused=reused_identity,
                     phase_ms=phase_ms,
                 ),
@@ -607,7 +623,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
             elif bool(self.config.get("simulate_dropout", False)):
                 return self._dropout_result(parameters, logical_round)
             else:
-                raise RuntimeError(f"missing SecAgg state for client={self.cid} logical_round={logical_round}")
+                raise RuntimeError(f"missing PQSecAgg state for client={self.cid} logical_round={logical_round}")
 
         if phase == "collect_kems":
             phase_t0 = time.perf_counter()
@@ -667,8 +683,8 @@ class TorchFlowerClient(fl.client.NumPyClient):
         if phase == "collect_shares":
             phase_t0 = time.perf_counter()
             state.prepare_next_round(round_id)
-            inbound_peer_kems = config.get("secagg_inbound_peer_kems", b"")
-            peer_ids = decode_int_list(config.get("secagg_peer_ids", b""))
+            inbound_peer_kems = _select_self_blob("secagg_inbound_peer_kems", "secagg_all_inbound_peer_kems")
+            peer_ids = decode_int_list(_select_self_blob("secagg_peer_ids", "secagg_all_peer_ids"))
             self._log_client_event(
                 logical_round=logical_round,
                 server_round=server_round,
@@ -723,7 +739,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
             phase_t0 = time.perf_counter()
             self_targets_blob = config.get("secagg_self_reveal_targets", b"")
             recovery_targets_blob = config.get("secagg_recovery_reveal_targets", b"")
-            peer_ids = {int(pid) for pid in decode_int_list(config.get("secagg_peer_ids", b""))}
+            peer_ids = {int(pid) for pid in decode_int_list(_select_self_blob("secagg_peer_ids", "secagg_all_peer_ids"))}
             self._log_client_event(
                 logical_round=logical_round,
                 server_round=server_round,
@@ -775,10 +791,12 @@ class TorchFlowerClient(fl.client.NumPyClient):
             }
 
         if phase != "masked_fit":
-            raise RuntimeError(f"unknown SecAgg phase: {phase}")
+            raise RuntimeError(f"unknown PQSecAgg phase: {phase}")
         phase_t0 = time.perf_counter()
-        inbound_self_shares = config.get("secagg_inbound_self_shares", b"")
-        inbound_recovery_shares = config.get("secagg_inbound_recovery_shares", b"")
+        inbound_self_shares = _select_self_blob("secagg_inbound_self_shares", "secagg_all_inbound_self_shares")
+        inbound_recovery_shares = _select_self_blob(
+            "secagg_inbound_recovery_shares", "secagg_all_inbound_recovery_shares"
+        )
         self._log_client_event(
             logical_round=logical_round,
             server_round=server_round,
@@ -813,7 +831,8 @@ class TorchFlowerClient(fl.client.NumPyClient):
         fit_summary = self.model.fit(x_fit, y_fit, class_weights=class_weights)
         updated_params = get_model_parameters(self.model)
 
-        scale = float(config.get("secagg_weight_scale", 1.0))
+        total_examples = int(config.get("secagg_total_examples", max(len(self.y_client), 1)))
+        scale = float(len(self.y_client) / max(total_examples, 1))
         scaled_params = [np.asarray(p, dtype=np.float32) * scale for p in updated_params]
         flat, shapes = flatten_parameters(scaled_params)
         masked_flat = state.mask_update(flat, int(config.get("secagg_active_bits", 0)))
@@ -840,6 +859,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
 
         self._secagg_round_states[logical_round] = state
         self._secagg_persistent_state = state
+        state_out = state.export_state()
         phase_ms = (time.perf_counter() - phase_t0) * 1000.0
         self._log_client_event(
             logical_round=logical_round,
@@ -853,11 +873,13 @@ class TorchFlowerClient(fl.client.NumPyClient):
         return masked_params, len(y_fit), {
             "best_val_loss": float(fit_summary["best_val_loss"]),
             "best_epoch": float(fit_summary["best_epoch"]),
+            "secagg_client_state": state_out,
             **_metric_bundle(
                 control_down=(
                     (len(inbound_self_shares) if isinstance(inbound_self_shares, bytes) else 0)
                     + (len(inbound_recovery_shares) if isinstance(inbound_recovery_shares, bytes) else 0)
                 ),
+                state_up=len(state_out),
                 state_down=len(state_blob) if imported_state_from_blob and isinstance(state_blob, bytes) else 0,
                 phase_ms=phase_ms,
             ),

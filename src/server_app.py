@@ -25,7 +25,8 @@ def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = N
         fedmedian  — coordinate-wise median (Yin et al., 2018)
         fedprox    — FedAvg + proximal term on clients (Li et al., 2020)
         scaffold   — variance-reduced with control variates (Karimireddy et al., 2020)
-        secagg     — PQ secure aggregation: ML-KEM-768 + ML-DSA-65 + Shamir
+        pqsecagg   — PQ secure aggregation: ML-KEM-768 + ML-DSA-65 + Shamir
+        secagg     — compatibility alias for ``pqsecagg``
     """
     method = str(cfg.get("aggregation", "fedavg")).lower()
     if method == "fedavg":
@@ -39,9 +40,9 @@ def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = N
             num_clients=int(cfg["num_clients"]),
             server_lr=float(cfg.get("scaffold_server_lr", 1.0)),
         )
-    if method == "secagg":
+    if method in {"pqsecagg", "secagg"}:
         counts = [len(y) for _, y in state.partitions] if state is not None else None
-        return SecAggAggregator(
+        aggregator = SecAggAggregator(
             n_clients=int(cfg["num_clients"]),
             client_example_counts=counts,
             workflow_mode=True,
@@ -49,6 +50,11 @@ def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = N
             collect_keys_once=bool(cfg.get("secagg_collect_keys_once", False)),
             num_logical_rounds=int(cfg["num_rounds"]),
         )
+        if not getattr(aggregator, "_lib_ok", False):
+            # When the native bridge is unavailable, disable the staged PQSecAgg
+            # workflow so the app falls back cleanly to standard FedAvg rounds.
+            aggregator._workflow_mode = False
+        return aggregator
     raise ValueError(f"Unknown aggregation method: '{method}'")
 
 
@@ -122,7 +128,7 @@ class AggregatingFedAvg(FedAvg):
         )
         result = []
         for proxy, fit_ins in fit_pairs:
-            client_id = _resolve_proxy_id(proxy)
+            client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
             extra = {
                 "server_round": int(server_round),
                 "logical_round": int(logical_round),
@@ -182,12 +188,15 @@ class AggregatingFedAvg(FedAvg):
 
         # Let each aggregator inspect per-client metrics before aggregating
         for proxy, fit_res in results:
-            client_id = _resolve_proxy_id(proxy)
+            client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
             self.aggregator.process_fit_result(client_id, fit_res.metrics)
 
         updates = [parameters_to_ndarrays(fit_res.parameters) for _, fit_res in results]
         weights = [int(fit_res.num_examples) for _, fit_res in results]
-        client_ids = [_resolve_proxy_id(proxy) for proxy, _ in results]
+        client_ids = [
+            _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
+            for proxy, _ in results
+        ]
 
         # Communication cost: bytes of model parameters exchanged this round
         # (uplink from clients + downlink to clients, both directions same size)
@@ -344,13 +353,30 @@ class AggregatingFedAvg(FedAvg):
         return super().configure_evaluate(server_round, parameters, client_manager)
 
 
-def _resolve_proxy_id(proxy: ClientProxy) -> int:
-    """Extract a stable integer ID from a ClientProxy."""
+def _resolve_proxy_id(proxy: ClientProxy, num_clients: int | None = None) -> int:
+    """Extract a stable integer ID from a ClientProxy.
+
+    Mirror the client-side fallback in ``flower_runtime.resolve_client_index``:
+    when Flower does not expose an explicit partition ID, simulations identify
+    the client partition as ``node_id % num_clients``. Using the raw node ID on
+    the server breaks any protocol that needs stable per-client routing across
+    phases, such as PQSecAgg.
+    """
+    partition_id = getattr(proxy, "partition_id", None)
+    if partition_id is not None:
+        return int(partition_id)
     node_config = getattr(proxy, "node_config", {}) or {}
     for key in ("partition-id", "partition_id", "cid"):
         if key in node_config:
             return int(node_config[key])
-    return int(getattr(proxy, "node_id", 0))
+    proxy_cid = getattr(proxy, "cid", None)
+    if proxy_cid is not None:
+        try:
+            return int(proxy_cid)
+        except (TypeError, ValueError):
+            pass
+    node_id = int(getattr(proxy, "node_id", 0))
+    return node_id
 
 
 def weighted_average_metrics(metrics: list[tuple[int, dict[str, Any]]]) -> dict[str, float]:

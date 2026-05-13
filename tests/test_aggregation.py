@@ -163,7 +163,7 @@ class TestSecAggScheduling:
             collect_keys_once=True,
             num_logical_rounds=50,
         )
-        assert agg.total_server_rounds(50) == 201
+        assert agg.total_server_rounds(50) == 156
 
     def test_non_refresh_round_skips_collect_keys(self):
         agg = SecAggAggregator(
@@ -177,14 +177,14 @@ class TestSecAggScheduling:
         assert agg.phase_name(2) == "collect_kems"
         assert agg.phase_name(5) == "collect_reveals"
         assert agg.logical_round(6) == 2
-        assert agg.phase_name(6) == "collect_kems"
-        assert agg.phase_name(7) == "collect_shares"
-        assert agg.phase_name(8) == "masked_fit"
-        assert agg.phase_name(9) == "collect_reveals"
+        assert agg.phase_name(6) == "collect_shares"
+        assert agg.phase_name(7) == "masked_fit"
+        assert agg.phase_name(8) == "collect_reveals"
+        assert agg.phase_name(9) == "collect_shares"
         assert agg.logical_round(10) == 3
-        assert agg.phase_name(10) == "collect_kems"
-        assert agg.logical_round(51) == 13
-        assert agg.phase_name(51) == "collect_shares"
+        assert agg.phase_name(10) == "masked_fit"
+        assert agg.logical_round(51) == 16
+        assert agg.phase_name(51) == "collect_reveals"
 
 
 # ── SecAggAggregator fallback ──────────────────────────────────────────────────
@@ -439,4 +439,4 @@ class TestExperimentConfigs:
         assert configs["app_config_fedmedian.json"]["aggregation"] == "fedmedian"
         assert configs["app_config_scaffold.json"]["aggregation"] == "scaffold"
         assert configs["app_config_scaffold.json"]["scaffold_server_lr"] == pytest.approx(1.0)
-        assert configs["app_config_secagg.json"]["aggregation"] == "secagg"
+        assert configs["app_config_secagg.json"]["aggregation"] == "pqsecagg"

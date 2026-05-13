@@ -72,7 +72,7 @@ def main() -> None:
 	os.environ["FLOWER_APP_CONFIG_PATH"] = str(shared.resolve_config_path(args.config))
 	state = shared.get_or_prepare_state(args.config)
 	cfg = state.config
-	if str(cfg.get("aggregation", "")).lower() == "secagg":
+	if str(cfg.get("aggregation", "")).lower() in {"secagg", "pqsecagg"}:
 		ensure_secagg_server_auth_material()
 	print(
 		f"Starting Flower App simulation | model={cfg['model_type']} | rounds={cfg['num_rounds']} | "

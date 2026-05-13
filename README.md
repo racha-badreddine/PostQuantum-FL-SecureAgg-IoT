@@ -83,7 +83,7 @@ Comparison config set:
 - `configs/app_config_fedprox.json`
 - `configs/app_config_fedmedian.json`
 - `configs/app_config_scaffold.json`
-- `configs/app_config_secagg.json`
+- `configs/app_config_secagg.json` (`pqsecagg`)
 
 These five configs are aligned on the same baseline training/data settings so
 the aggregation method is the main experimental variable.

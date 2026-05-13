@@ -124,6 +124,11 @@ SECAGG_API int secagg_client_accept_peer_kem_ciphertext(
 
 SECAGG_API int secagg_client_build_shares(secagg_client_handle_t *client);
 
+SECAGG_API int secagg_client_prepare_next_round(
+    secagg_client_handle_t *client,
+    const uint8_t          *round_id
+);
+
 SECAGG_API int secagg_client_export_self_share(
     secagg_client_handle_t *client,
     int                     recipient_id,

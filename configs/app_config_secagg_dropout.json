@@ -1,5 +1,5 @@
 {
-  "aggregation": "secagg",
+  "aggregation": "pqsecagg",
   "label_mode": 8,
   "num_rounds": 50,
   "num_clients": 10,
