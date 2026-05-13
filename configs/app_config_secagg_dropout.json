@@ -30,6 +30,7 @@
   "secagg_collect_keys_once": true,
   "device_heterogeneity": true,
   "simulate_dropout": true,
+  "secagg_dropout_phase": "post_setup",
   "device_distribution": [["ultra_low", 0.35], ["low", 0.45], ["medium", 0.2]],
   "no_class_weights": false,
   "device": "cpu",

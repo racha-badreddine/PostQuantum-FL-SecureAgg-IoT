@@ -14,7 +14,7 @@ from src.aggregation.fedmedian import FedMedianAggregator
 from src.aggregation.fedprox import FedProxAggregator
 from src.aggregation.scaffold import ScaffoldAggregator
 from src.aggregation.secagg_aggregator import SecAggAggregator
-from src.flower_runtime import _round_availability
+from src.flower_runtime import _dropout_applies_in_phase, _round_availability
 
 
 def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = None) -> Aggregator:
@@ -49,6 +49,14 @@ def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = N
             refresh_interval=int(cfg.get("secagg_refresh_interval", 10)),
             collect_keys_once=bool(cfg.get("secagg_collect_keys_once", False)),
             num_logical_rounds=int(cfg["num_rounds"]),
+            collect_keys_each_round=(
+                bool(cfg.get("simulate_dropout", False))
+                and str(cfg.get("secagg_dropout_phase", "full_round")).strip().lower() == "full_round"
+            ),
+            collect_kems_each_round=(
+                bool(cfg.get("simulate_dropout", False))
+                and str(cfg.get("secagg_dropout_phase", "full_round")).strip().lower() == "full_round"
+            ),
         )
         if not getattr(aggregator, "_lib_ok", False):
             # When the native bridge is unavailable, disable the staged PQSecAgg
@@ -83,9 +91,9 @@ class AggregatingFedAvg(FedAvg):
             return
         print(message, flush=True)
 
-    def _active_client_ids_for_round(self, logical_round: int) -> list[int]:
+    def _active_client_ids_for_round(self, logical_round: int, phase_name: str) -> list[int]:
         cfg = self._state.config
-        if not bool(cfg.get("simulate_dropout", False)):
+        if not _dropout_applies_in_phase(cfg, phase_name):
             return list(range(int(cfg["num_clients"])))
         active: list[int] = []
         for cid, profile in enumerate(self._state.device_profiles):
@@ -113,10 +121,10 @@ class AggregatingFedAvg(FedAvg):
             if isinstance(self.aggregator, SecAggAggregator)
             else server_round
         )
-        active_ids = self._active_client_ids_for_round(logical_round)
+        phase_name = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+        active_ids = self._active_client_ids_for_round(logical_round, phase_name)
         if isinstance(self.aggregator, SecAggAggregator):
             self.aggregator.set_round_active_clients(logical_round, active_ids)
-        phase_name = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
         active_suffix = (
             f" active_ids={active_ids}"
             if bool(self._state.config.get('log_active_client_ids', True))

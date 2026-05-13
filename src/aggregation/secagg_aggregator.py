@@ -133,12 +133,16 @@ class SecAggAggregator(Aggregator):
         refresh_interval: int = 10,
         collect_keys_once: bool = False,
         num_logical_rounds: int | None = None,
+        collect_keys_each_round: bool = False,
+        collect_kems_each_round: bool = False,
     ) -> None:
         self._n_clients = n_clients
         self._fallback  = FedAvgAggregator()
         self._workflow_mode = workflow_mode
         self._refresh_interval = max(1, int(refresh_interval))
         self._collect_keys_once = bool(collect_keys_once)
+        self._collect_keys_each_round = bool(collect_keys_each_round)
+        self._collect_kems_each_round = bool(collect_kems_each_round)
         self._num_logical_rounds = int(num_logical_rounds) if num_logical_rounds is not None else None
         self._client_example_counts = client_example_counts or [1] * n_clients
         self._phase_public_keys: dict[int, tuple[bytes, bytes]] = {}
@@ -250,11 +254,17 @@ class SecAggAggregator(Aggregator):
         cfg["secagg_server_auth_sig"] = self._sign_message(signable, self._server_auth_sk)
 
     def _is_key_round(self, logical_round: int) -> bool:
+        if self._collect_keys_each_round:
+            return True
         if self._collect_keys_once:
             return int(logical_round) == 1
         return ((int(logical_round) - 1) % self._refresh_interval) == 0
 
     def _is_kem_refresh_round(self, logical_round: int) -> bool:
+        if self._collect_keys_each_round:
+            return True
+        if self._collect_kems_each_round:
+            return True
         return ((int(logical_round) - 1) % self._refresh_interval) == 0
 
     def _is_refresh_round(self, logical_round: int) -> bool:

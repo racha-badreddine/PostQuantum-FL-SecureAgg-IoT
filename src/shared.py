@@ -283,6 +283,7 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		# ── Resource-constrained device simulation ───────────────────────────
 		"device_heterogeneity": True,      # enable profile-based simulation
 		"simulate_dropout": False,          # True → unavailable clients raise & are counted as failures
+		"secagg_dropout_phase": "full_round",  # full_round or post_setup (drop only after collect_shares)
 		"device_distribution": None,        # null = DEFAULT_DISTRIBUTION; or list of [name, weight] pairs
 		"verbose_system_logging": True,
 		"log_active_client_ids": True,

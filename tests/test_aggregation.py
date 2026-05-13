@@ -17,6 +17,7 @@ from src.aggregation.secagg_aggregator import (
     _unflatten,
     _round_id,
 )
+from src.flower_runtime import _dropout_applies_in_phase
 from src.server_app import weighted_average_metrics
 from src.shared import summarize_fit_history
 
@@ -185,6 +186,78 @@ class TestSecAggScheduling:
         assert agg.phase_name(10) == "masked_fit"
         assert agg.logical_round(51) == 16
         assert agg.phase_name(51) == "collect_reveals"
+
+    def test_collect_kems_each_round_when_enabled(self):
+        agg = SecAggAggregator(
+            n_clients=10,
+            workflow_mode=True,
+            refresh_interval=10,
+            collect_keys_once=True,
+            num_logical_rounds=3,
+            collect_kems_each_round=True,
+        )
+        assert agg.phase_name(1) == "collect_keys"
+        assert agg.phase_name(2) == "collect_kems"
+        assert agg.phase_name(5) == "collect_reveals"
+        assert agg.logical_round(6) == 2
+        assert agg.phase_name(6) == "collect_kems"
+        assert agg.phase_name(7) == "collect_shares"
+        assert agg.phase_name(8) == "masked_fit"
+        assert agg.phase_name(9) == "collect_reveals"
+
+    def test_post_setup_dropout_keeps_reduced_round_schedule(self):
+        agg = SecAggAggregator(
+            n_clients=10,
+            workflow_mode=True,
+            refresh_interval=10,
+            collect_keys_once=True,
+            num_logical_rounds=3,
+            collect_keys_each_round=False,
+            collect_kems_each_round=False,
+        )
+        assert agg.phase_name(1) == "collect_keys"
+        assert agg.phase_name(2) == "collect_kems"
+        assert agg.phase_name(5) == "collect_reveals"
+        assert agg.logical_round(6) == 2
+        assert agg.phase_name(6) == "collect_shares"
+        assert agg.phase_name(7) == "masked_fit"
+        assert agg.phase_name(8) == "collect_reveals"
+
+
+class TestDropoutPhaseSelection:
+    def test_post_setup_dropout_applies_only_after_setup(self):
+        cfg = {"simulate_dropout": True, "secagg_dropout_phase": "post_setup"}
+        assert _dropout_applies_in_phase(cfg, "collect_keys") is False
+        assert _dropout_applies_in_phase(cfg, "collect_kems") is False
+        assert _dropout_applies_in_phase(cfg, "collect_shares") is False
+        assert _dropout_applies_in_phase(cfg, "masked_fit") is True
+        assert _dropout_applies_in_phase(cfg, "collect_reveals") is True
+
+    def test_full_round_dropout_applies_everywhere(self):
+        cfg = {"simulate_dropout": True, "secagg_dropout_phase": "full_round"}
+        assert _dropout_applies_in_phase(cfg, "collect_keys") is True
+        assert _dropout_applies_in_phase(cfg, "masked_fit") is True
+        assert _dropout_applies_in_phase(cfg, "train") is True
+
+    def test_collect_keys_each_round_when_enabled(self):
+        agg = SecAggAggregator(
+            n_clients=10,
+            workflow_mode=True,
+            refresh_interval=10,
+            collect_keys_once=True,
+            num_logical_rounds=3,
+            collect_keys_each_round=True,
+            collect_kems_each_round=True,
+        )
+        assert agg.phase_name(1) == "collect_keys"
+        assert agg.phase_name(2) == "collect_kems"
+        assert agg.phase_name(5) == "collect_reveals"
+        assert agg.logical_round(6) == 2
+        assert agg.phase_name(6) == "collect_keys"
+        assert agg.phase_name(7) == "collect_kems"
+        assert agg.phase_name(8) == "collect_shares"
+        assert agg.phase_name(9) == "masked_fit"
+        assert agg.phase_name(10) == "collect_reveals"
 
 
 # ── SecAggAggregator fallback ──────────────────────────────────────────────────

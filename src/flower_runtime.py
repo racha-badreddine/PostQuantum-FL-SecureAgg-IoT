@@ -236,6 +236,16 @@ def _round_availability(
     return float(rng.random()) >= float(dropout_prob)
 
 
+def _dropout_applies_in_phase(config: dict[str, Any], phase: str) -> bool:
+    if not bool(config.get("simulate_dropout", False)):
+        return False
+    mode = str(config.get("secagg_dropout_phase", "full_round")).strip().lower()
+    phase = str(phase).strip().lower()
+    if mode == "post_setup":
+        return phase in {"masked_fit", "collect_reveals"}
+    return True
+
+
 def _server_control_fields_from_config(config: dict[str, Any]) -> list[tuple[str, bytes]]:
     fields: list[tuple[str, bytes]] = [
         ("secagg_refresh_round", encode_control_bool(bool(config.get("secagg_refresh_round", False)))),
@@ -338,11 +348,12 @@ class TorchFlowerClient(fl.client.NumPyClient):
         heterogeneity_on = bool(self.config.get("device_heterogeneity", True))
         logical_round = int(config.get("logical_round", config.get("server_round", 0)))
         server_round = int(config.get("server_round", logical_round))
+        secagg_phase = str(config.get("secagg_phase", "")).strip().lower()
 
         # ── Device dropout simulation ─────────────────────────────────────
         if (
             heterogeneity_on
-            and bool(self.config.get("simulate_dropout", False))
+            and _dropout_applies_in_phase(self.config, secagg_phase or "train")
             and self.profile is not None
             and logical_round > 0
             and not _round_availability(
@@ -360,7 +371,6 @@ class TorchFlowerClient(fl.client.NumPyClient):
             )
             return self._dropout_result(parameters, logical_round)
 
-        secagg_phase = str(config.get("secagg_phase", "")).strip().lower()
         if secagg_phase:
             return self._fit_secagg(parameters, config, heterogeneity_on)
 
@@ -620,7 +630,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 )
                 self._secagg_round_states[logical_round] = state
                 self._secagg_persistent_state = state
-            elif bool(self.config.get("simulate_dropout", False)):
+            elif _dropout_applies_in_phase(self.config, phase):
                 return self._dropout_result(parameters, logical_round)
             else:
                 raise RuntimeError(f"missing PQSecAgg state for client={self.cid} logical_round={logical_round}")
@@ -648,7 +658,7 @@ class TorchFlowerClient(fl.client.NumPyClient):
                 try:
                     peer_kems.append((peer_id, state.make_peer_kem_ciphertext(peer_id)))
                 except RuntimeError:
-                    if bool(self.config.get("simulate_dropout", False)):
+                    if _dropout_applies_in_phase(self.config, phase):
                         continue
                     raise
 
