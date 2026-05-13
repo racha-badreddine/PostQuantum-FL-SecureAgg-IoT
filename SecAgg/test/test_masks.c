@@ -1,0 +1,67 @@
+/*
+ * Tests pairwise mask cancellation:
+ * If clients i and j both apply their masks to a zero vector,
+ * the sum of their masked vectors should equal zero (masks cancel).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <string.h>
+#include "masks.h"
+#include "crypto_core.h"
+
+#define UPDATE_LEN 64
+
+int main(void) {
+    secagg_crypto_init();
+
+    secagg_round_id_t rid;
+    secagg_random_bytes(rid, SECAGG_ROUND_ID_LEN);
+
+    /* Simulate shared secret between clients 0 and 1 */
+    uint8_t shared[SECAGG_SHARED_SECRET_LEN];
+    secagg_random_bytes(shared, SECAGG_SHARED_SECRET_LEN);
+
+    secagg_mask_state_t c0, c1;
+    masks_init(&c0, 0, 2, UPDATE_LEN, rid);
+    masks_init(&c1, 1, 2, UPDATE_LEN, rid);
+
+    masks_register_peer_secret(&c0, 1, shared);
+    masks_register_peer_secret(&c1, 0, shared);
+
+    /* Both start with zero updates */
+    float u0[UPDATE_LEN], u1[UPDATE_LEN];
+    memset(u0, 0, sizeof(u0));
+    memset(u1, 0, sizeof(u1));
+
+    uint32_t active = (1u << 0) | (1u << 1);
+    masks_apply(&c0, u0, active);
+    masks_apply(&c1, u1, active);
+
+    /* Sum should equal sum of self-masks only (pairwise cancel) */
+    float pairwise_sum[UPDATE_LEN];
+    for (int k = 0; k < UPDATE_LEN; k++)
+        pairwise_sum[k] = u0[k] + u1[k];
+
+    /* Recompute self-masks */
+    float b0[UPDATE_LEN], b1[UPDATE_LEN];
+    masks_expand_self(&c0, b0);
+    masks_expand_self(&c1, b1);
+
+    float expected[UPDATE_LEN];
+    for (int k = 0; k < UPDATE_LEN; k++)
+        expected[k] = b0[k] + b1[k];
+
+    float max_err = 0.0f;
+    for (int k = 0; k < UPDATE_LEN; k++) {
+        float e = fabsf(pairwise_sum[k] - expected[k]);
+        if (e > max_err) max_err = e;
+    }
+
+    printf("Pairwise cancellation test: max_err = %.2e %s\n",
+           max_err, max_err < 1e-6f ? "PASS" : "FAIL");
+
+    masks_destroy(&c0);
+    masks_destroy(&c1);
+    return max_err < 1e-6f ? 0 : 1;
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -35,6 +36,110 @@ from utils.preprocess import encode_labels, fit_transform_features, preprocess_s
 
 _DEFAULT_CONFIG_PATH = str((_REPO_ROOT / "configs" / "app_config_initial.json").resolve())
 _STATE_CACHE: dict[str, "PreparedState"] = {}
+
+
+def get_available_ram_bytes() -> int | None:
+	"""Return available system RAM in bytes, or None if unavailable."""
+	# Prefer psutil if installed in the user's environment.
+	try:
+		import psutil  # type: ignore
+
+		return int(psutil.virtual_memory().available)
+	except Exception:
+		pass
+
+	# Windows fallback via GlobalMemoryStatusEx
+	if sys.platform.startswith("win"):
+		try:
+			import ctypes
+
+			class _MEMORYSTATUSEX(ctypes.Structure):
+				_fields_ = [
+					("dwLength", ctypes.c_ulong),
+					("dwMemoryLoad", ctypes.c_ulong),
+					("ullTotalPhys", ctypes.c_ulonglong),
+					("ullAvailPhys", ctypes.c_ulonglong),
+					("ullTotalPageFile", ctypes.c_ulonglong),
+					("ullAvailPageFile", ctypes.c_ulonglong),
+					("ullTotalVirtual", ctypes.c_ulonglong),
+					("ullAvailVirtual", ctypes.c_ulonglong),
+					("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+				]
+
+			status = _MEMORYSTATUSEX()
+			status.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+			ok = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+			if ok:
+				return int(status.ullAvailPhys)
+		except Exception:
+			return None
+
+	# POSIX fallback
+	try:
+		if hasattr(os, "sysconf"):
+			pages = int(os.sysconf("SC_AVPHYS_PAGES"))
+			page_size = int(os.sysconf("SC_PAGE_SIZE"))
+			if pages > 0 and page_size > 0:
+				return pages * page_size
+	except Exception:
+		return None
+
+	return None
+
+
+def _resolve_sample_size_auto(
+	config: dict[str, Any],
+	available_ram_bytes: int,
+) -> int:
+	"""Compute RAM-safe sample size using the configured auto-sizing policy."""
+	ram_fraction = float(config["sample_size_auto_ram_fraction"])
+	reserve_mb = int(config["sample_size_auto_reserve_mb"])
+	overhead = float(config["sample_size_auto_overhead_factor"])
+	feature_hint = int(config["sample_size_auto_feature_hint"])
+	auto_min = int(config["sample_size_auto_min"])
+	auto_max = config.get("sample_size_auto_max")
+	auto_max_int = int(auto_max) if auto_max is not None else None
+
+	bytes_per_sample = max(1, int(feature_hint * 8 * overhead))
+	budget_bytes = int(available_ram_bytes * ram_fraction) - (reserve_mb * 1024 * 1024)
+	if budget_bytes <= 0:
+		return max(1, auto_min)
+
+	estimated = max(1, budget_bytes // bytes_per_sample)
+	if auto_max_int is not None:
+		estimated = min(estimated, auto_max_int)
+	return max(1, max(auto_min, estimated))
+
+
+def resolve_sample_size(config: dict[str, Any]) -> int:
+	"""Resolve effective sample_size from fixed or auto mode."""
+	mode = str(config.get("sample_size_mode", "fixed")).lower()
+	fixed = max(1, int(config.get("sample_size", 1)))
+	if mode != "auto":
+		return fixed
+
+	available = get_available_ram_bytes()
+	if available is None:
+		print(
+			"[sample_size:auto] available RAM not detectable; using fixed sample_size.",
+			flush=True,
+		)
+		return fixed
+
+	resolved = _resolve_sample_size_auto(config=config, available_ram_bytes=available)
+	if resolved < fixed:
+		print(
+			f"[sample_size:auto] resolved={resolved:,} (lower than fixed={fixed:,}) "
+			"to stay within RAM budget.",
+			flush=True,
+		)
+	else:
+		print(
+			f"[sample_size:auto] resolved={resolved:,} from available RAM "
+			f"(~{available / (1024**3):.2f} GiB available).",
+			flush=True,
+		)
+	return resolved
 
 
 @dataclass
@@ -94,6 +199,9 @@ def resolve_config_path_from_context(context: Any) -> str | None:
 	config_path = run_cfg.get("config_path") or run_cfg.get("config-path")
 	if isinstance(config_path, str) and config_path.strip():
 		return config_path.strip()
+	env_config_path = os.environ.get("FLOWER_APP_CONFIG_PATH", "").strip()
+	if env_config_path:
+		return env_config_path
 	return None
 
 
@@ -122,6 +230,13 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"label_column": "Label",
 		"label_mode": 8,
 		"sample_size": 300000,
+		"sample_size_mode": "fixed",          # fixed | auto
+		"sample_size_auto_ram_fraction": 0.60, # % of available RAM usable for sampled arrays
+		"sample_size_auto_reserve_mb": 1024,   # reserve RAM for OS/other processes
+		"sample_size_auto_overhead_factor": 6.0,
+		"sample_size_auto_feature_hint": 40,   # CICIoT numeric-feature estimate
+		"sample_size_auto_min": 10000,
+		"sample_size_auto_max": None,
 		"test_size": 0.2,
 		"random_state": 42,
 		"drop_columns": [],
@@ -157,6 +272,8 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"run_log_path": None,
 		"fraction_fit": 1.0,
 		"fraction_evaluate": 1.0,
+		"secagg_refresh_interval": 10,
+		"secagg_collect_keys_once": False,
 		"device": "auto",
 		"use_gpu": True,
 		"gpu_id": 0,
@@ -166,21 +283,46 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		# ── Resource-constrained device simulation ───────────────────────────
 		"device_heterogeneity": True,      # enable profile-based simulation
 		"simulate_dropout": False,          # True → unavailable clients raise & are counted as failures
+		"secagg_dropout_phase": "full_round",  # full_round or post_setup (drop only after collect_shares)
 		"device_distribution": None,        # null = DEFAULT_DISTRIBUTION; or list of [name, weight] pairs
+		"verbose_system_logging": True,
+		"log_active_client_ids": True,
+		"log_client_phase_details": True,
 	}
 
 	cfg = {**defaults, **loaded}
-	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold"}
+	cfg["aggregation"] = str(cfg["aggregation"]).lower()
+	if cfg["aggregation"] == "secagg":
+		cfg["aggregation"] = "pqsecagg"
+	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold", "pqsecagg"}
 	if cfg["aggregation"] not in _valid_aggregations:
 		raise ValueError(f"aggregation must be one of: {', '.join(sorted(_valid_aggregations))}")
 	if int(cfg["num_rounds"]) <= 0:
 		raise ValueError("num_rounds must be > 0")
 	if int(cfg["num_clients"]) <= 1:
 		raise ValueError("num_clients must be > 1")
+	if cfg["aggregation"] == "pqsecagg" and int(cfg["num_clients"]) > 10:
+		raise ValueError("pqsecagg currently supports at most 10 clients")
 	if int(cfg["local_epochs"]) <= 0:
 		raise ValueError("local_epochs must be > 0")
+	if str(cfg["sample_size_mode"]).lower() not in {"fixed", "auto"}:
+		raise ValueError("sample_size_mode must be one of: fixed, auto")
+	if float(cfg["sample_size_auto_ram_fraction"]) <= 0 or float(cfg["sample_size_auto_ram_fraction"]) > 1:
+		raise ValueError("sample_size_auto_ram_fraction must be in (0, 1]")
+	if int(cfg["sample_size_auto_reserve_mb"]) < 0:
+		raise ValueError("sample_size_auto_reserve_mb must be >= 0")
+	if float(cfg["sample_size_auto_overhead_factor"]) < 1.0:
+		raise ValueError("sample_size_auto_overhead_factor must be >= 1.0")
+	if int(cfg["sample_size_auto_feature_hint"]) <= 0:
+		raise ValueError("sample_size_auto_feature_hint must be > 0")
+	if int(cfg["sample_size_auto_min"]) <= 0:
+		raise ValueError("sample_size_auto_min must be > 0")
+	if cfg["sample_size_auto_max"] is not None and int(cfg["sample_size_auto_max"]) <= 0:
+		raise ValueError("sample_size_auto_max must be > 0 when provided")
 	if float(cfg["test_size"]) <= 0 or float(cfg["test_size"]) >= 1:
 		raise ValueError("test_size must be between 0 and 1")
+	if int(cfg.get("secagg_refresh_interval", 10)) <= 0:
+		raise ValueError("secagg_refresh_interval must be > 0")
 	if cfg["run_log_path"] is None:
 		cfg["run_log_path"] = default_run_log_path(str(cfg["artifact_path"]))
 	if isinstance(cfg["drop_columns"], str):
@@ -195,6 +337,12 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 	if str(cfg["device"]).lower().startswith("cuda") and not torch.cuda.is_available():
 		print("[warn] CUDA requested but unavailable, falling back to CPU.", flush=True)
 		cfg["device"] = "cpu"
+	elif bool(cfg.get("device_heterogeneity", True)) and str(cfg["device"]).lower().startswith("cuda"):
+		print(
+			"[warn] device_heterogeneity is enabled while clients execute on GPU. "
+			"This is a hybrid simulation, not strict resource-constrained execution.",
+			flush=True,
+		)
 	return cfg
 
 
@@ -234,9 +382,11 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 	config = normalize_config(loaded, config_path=cfg_path)
 
 	files = list_csv_files(config["dataset_dir"])
+	resolved_sample_size = resolve_sample_size(config)
+	config["sample_size_resolved"] = int(resolved_sample_size)
 	sampled_df = sample_rows_from_files(
 		files,
-		sample_size=int(config["sample_size"]),
+		sample_size=resolved_sample_size,
 		random_state=int(config["random_state"]),
 	)
 	x, y, feature_columns, prep_stats = preprocess_sampled_dataframe(
@@ -345,8 +495,10 @@ def evaluate_global_model(
 	)
 
 	improved = metrics["accuracy"] > best_so_far
+	display_round = int(server_round)
+	display_total = int(state.config["num_rounds"])
 	print(
-		f"[round {server_round:03d}/{int(state.config['num_rounds']):03d}] "
+		f"[round {display_round:03d}/{display_total:03d}] "
 		f"acc={metrics['accuracy']:.4f} bal_acc={metrics['balanced_accuracy']:.4f} "
 		f"f1={metrics['f1_macro']:.4f} prec={metrics['precision_macro']:.4f} "
 		f"rec={metrics['recall_macro']:.4f} loss={eval_result['loss']:.6f}"
@@ -354,6 +506,99 @@ def evaluate_global_model(
 		flush=True,
 	)
 	return float(eval_result["loss"]), metrics
+
+
+def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
+	if not fit_history:
+		return {
+			"rounds_completed": 0,
+			"communication": {
+				"total_bytes": 0,
+				"model_bytes": 0,
+				"secagg_control_bytes": 0,
+				"secagg_state_sync_bytes": 0,
+			},
+			"latency": {
+				"avg_aggregation_ms": 0.0,
+				"max_aggregation_ms": 0.0,
+				"avg_client_phase_ms": 0.0,
+				"max_client_phase_ms": 0.0,
+			},
+			"resources": {
+				"max_straggler_delay_s": None,
+				"total_energy_mj": None,
+			},
+			"phase_summary": {},
+		}
+
+	def _sum_int(key: str) -> int:
+		return int(sum(int(round(h.get(key, 0) or 0)) for h in fit_history))
+
+	agg_latencies = [float(h.get("aggregation_latency_s", 0.0) or 0.0) for h in fit_history]
+	client_phase_latencies = [float(h.get("secagg_client_phase_ms", 0.0) or 0.0) for h in fit_history]
+	straggler_values = [float(h["straggler_delay_s"]) for h in fit_history if h.get("straggler_delay_s") is not None]
+	energy_values = [float(h["total_energy_mj"]) for h in fit_history if h.get("total_energy_mj") is not None]
+
+	phase_summary: dict[str, dict[str, Any]] = {}
+	for row in fit_history:
+		phase = str(row.get("secagg_phase", "train"))
+		entry = phase_summary.setdefault(
+			phase,
+			{
+				"rounds": 0,
+				"communication_bytes": 0,
+				"model_bytes": 0,
+				"secagg_control_bytes": 0,
+				"secagg_state_sync_bytes": 0,
+				"avg_aggregation_ms": 0.0,
+				"avg_client_phase_ms": 0.0,
+				"reused_keys": 0,
+				"survivor_count": None,
+				"dropout_count": None,
+			},
+		)
+		entry["rounds"] += 1
+		entry["communication_bytes"] += int(row.get("communication_cost_bytes", 0) or 0)
+		entry["model_bytes"] += int(row.get("model_communication_bytes", row.get("communication_cost_bytes", 0)) or 0)
+		entry["secagg_control_bytes"] += int(row.get("secagg_control_uplink_bytes", 0) or 0) + int(row.get("secagg_control_downlink_bytes", 0) or 0)
+		entry["secagg_state_sync_bytes"] += int(row.get("secagg_state_uplink_bytes", 0) or 0) + int(row.get("secagg_state_downlink_bytes", 0) or 0)
+		entry["avg_aggregation_ms"] += float(row.get("aggregation_latency_s", 0.0) or 0.0) * 1000.0
+		entry["avg_client_phase_ms"] += float(row.get("secagg_client_phase_ms", 0.0) or 0.0)
+		entry["reused_keys"] += int(row.get("secagg_reused_keys", 0) or 0)
+		if row.get("secagg_survivor_count") is not None:
+			entry["survivor_count"] = int(row["secagg_survivor_count"])
+		if row.get("secagg_dropout_count") is not None:
+			entry["dropout_count"] = int(row["secagg_dropout_count"])
+
+	for entry in phase_summary.values():
+		entry["avg_aggregation_ms"] = round(entry["avg_aggregation_ms"] / max(entry["rounds"], 1), 3)
+		entry["avg_client_phase_ms"] = round(entry["avg_client_phase_ms"] / max(entry["rounds"], 1), 3)
+
+	logical_rounds_completed = sum(1 for row in fit_history if str(row.get("secagg_phase", "train")) == "collect_reveals")
+	if logical_rounds_completed == 0:
+		logical_rounds_completed = len(fit_history)
+
+	return {
+		"rounds_completed": len(fit_history),
+		"logical_rounds_completed": logical_rounds_completed,
+		"communication": {
+			"total_bytes": _sum_int("communication_cost_bytes"),
+			"model_bytes": _sum_int("model_communication_bytes") or _sum_int("communication_cost_bytes"),
+			"secagg_control_bytes": _sum_int("secagg_control_uplink_bytes") + _sum_int("secagg_control_downlink_bytes"),
+			"secagg_state_sync_bytes": _sum_int("secagg_state_uplink_bytes") + _sum_int("secagg_state_downlink_bytes"),
+		},
+		"latency": {
+			"avg_aggregation_ms": round((sum(agg_latencies) / max(len(agg_latencies), 1)) * 1000.0, 3),
+			"max_aggregation_ms": round(max(agg_latencies, default=0.0) * 1000.0, 3),
+			"avg_client_phase_ms": round(sum(client_phase_latencies) / max(len(client_phase_latencies), 1), 3),
+			"max_client_phase_ms": round(max(client_phase_latencies, default=0.0), 3),
+		},
+		"resources": {
+			"max_straggler_delay_s": round(max(straggler_values), 4) if straggler_values else None,
+			"total_energy_mj": round(sum(energy_values), 2) if energy_values else None,
+		},
+		"phase_summary": phase_summary,
+	}
 
 
 def persist_final_artifacts(state: PreparedState) -> None:
@@ -379,6 +624,35 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			convergence_round = int(h["round"])
 			break
 
+	performance_summary = summarize_fit_history(state.fit_history)
+	final_metrics = state.centralized_history[-1] if state.centralized_history else None
+	comparison_summary = {
+		"aggregation_method": str(state.config.get("aggregation", "fedavg")).lower(),
+		"model_type": str(state.config["model_type"]),
+		"num_clients": int(state.config["num_clients"]),
+		"configured_rounds": int(state.config["num_rounds"]),
+		"completed_server_rounds": int(performance_summary["rounds_completed"]),
+		"logical_rounds_completed": int(
+			performance_summary["phase_summary"].get("collect_reveals", {}).get("rounds", performance_summary["rounds_completed"])
+		),
+		"final_accuracy": float(final_metrics["accuracy"]) if final_metrics else None,
+		"final_balanced_accuracy": float(final_metrics["balanced_accuracy"]) if final_metrics else None,
+		"final_f1_macro": float(final_metrics["f1_macro"]) if final_metrics else None,
+		"final_loss": float(final_metrics["test_loss"]) if final_metrics else None,
+		"convergence_round": convergence_round,
+		"total_training_time_s": round(total_training_time_s, 3),
+		"total_communication_bytes": int(performance_summary["communication"]["total_bytes"]),
+		"model_communication_bytes": int(performance_summary["communication"]["model_bytes"]),
+		"secagg_control_bytes": int(performance_summary["communication"]["secagg_control_bytes"]),
+		"secagg_state_sync_bytes": int(performance_summary["communication"]["secagg_state_sync_bytes"]),
+		"avg_aggregation_ms": float(performance_summary["latency"]["avg_aggregation_ms"]),
+		"max_aggregation_ms": float(performance_summary["latency"]["max_aggregation_ms"]),
+		"avg_client_phase_ms": float(performance_summary["latency"]["avg_client_phase_ms"]),
+		"max_client_phase_ms": float(performance_summary["latency"]["max_client_phase_ms"]),
+		"max_straggler_delay_s": performance_summary["resources"]["max_straggler_delay_s"],
+		"total_energy_mj": performance_summary["resources"]["total_energy_mj"],
+	}
+
 	run_log_path = Path(str(state.config["run_log_path"]))
 	run_log_path.parent.mkdir(parents=True, exist_ok=True)
 	log_payload = {
@@ -391,7 +665,9 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"device_profile_summary": profile_summary(state.device_profiles),
 		"centralized_history": state.centralized_history,
 		"fit_history": state.fit_history,
-		"final_metrics": state.centralized_history[-1] if state.centralized_history else None,
+		"performance_summary": performance_summary,
+		"comparison_summary": comparison_summary,
+		"final_metrics": final_metrics,
 		"convergence_round": convergence_round,
 		"total_training_time_s": round(total_training_time_s, 3),
 	}
@@ -404,7 +680,7 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"model_type": state.config["model_type"],
 			"model_backend": "torch",
 			"fl_framework": "flower-app",
-			"fl_strategy": "fedavg",
+			"fl_strategy": str(state.config.get("aggregation", "fedavg")).lower(),
 			"scaler": state.scaler,
 			"label_encoder": state.label_encoder,
 			"feature_columns": state.feature_columns,
@@ -412,7 +688,9 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"label_mode": state.config["label_mode"],
 			"torch_training": final_model.to_artifact(),
 			"fl_config": state.config,
-			"metrics": state.centralized_history[-1] if state.centralized_history else None,
+			"metrics": final_metrics,
+			"performance_summary": performance_summary,
+			"comparison_summary": comparison_summary,
 			"convergence_round": convergence_round,
 			"total_training_time_s": round(total_training_time_s, 3),
 			"run_log_path": str(run_log_path.resolve()),

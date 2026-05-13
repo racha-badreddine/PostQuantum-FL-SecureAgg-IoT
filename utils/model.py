@@ -674,13 +674,13 @@ class TorchLSTMClassifier(TorchMLPClassifier):
 		self,
 		input_dim: int,
 		num_classes: int,
-		dropout: float = 0.2,
+		dropout: float = 0.3,
 		learning_rate: float = 1e-3,
 		batch_size: int = 128,
 		epochs: int = 25,
-		weight_decay: float = 1e-4,
-		optimizer_name: str = "adam",
-		scheduler_name: str = "none",
+		weight_decay: float = 1e-3,
+		optimizer_name: str = "adamw",
+		scheduler_name: str = "cosine",
 		scheduler_t_max: int | None = None,
 		scheduler_patience: int = 3,
 		scheduler_factor: float = 0.5,
@@ -770,9 +770,9 @@ class TorchLSTMClassifier(TorchMLPClassifier):
 	def to_artifact(self) -> dict[str, Any]:
 		payload = super().to_artifact()
 		payload["model_type"] = "lstm"
-		payload["model_config"]["lstm_units_1"] = 64
-		payload["model_config"]["lstm_units_2"] = 32
-		payload["model_config"]["dense_units"] = 64
+		payload["model_config"]["lstm_units_1"] = LSTMTabularNet.HIDDEN_1
+		payload["model_config"]["lstm_units_2"] = LSTMTabularNet.HIDDEN_2
+		payload["model_config"]["dense_units"] = LSTMTabularNet.HEAD_DIM
 		payload["model_config"]["sequence_length"] = 1
 		return payload
 

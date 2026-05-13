@@ -52,7 +52,7 @@ class Aggregator(ABC):
         AGGREGATOR: Aggregator = FedMedianAggregator()   # robust
         AGGREGATOR: Aggregator = FedProxAggregator(mu=0.01)
         AGGREGATOR: Aggregator = ScaffoldAggregator(...)
-        AGGREGATOR: Aggregator = PQCSecureAggregator()   # future
+        AGGREGATOR: Aggregator = SecAggAggregator(n)     # PQ secure aggregation
     """
 
     @abstractmethod

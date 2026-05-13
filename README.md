@@ -1,116 +1,185 @@
 # PostQuantum-FL-SecureAgg-IoT
 
-Flower ServerApp/ClientApp project for federated learning on CICIoT-style tabular data, prepared for future secure/post-quantum aggregation hooks.
+Federated learning experiments for IoT intrusion-detection style tabular data using Flower, with multiple aggregation baselines and a post-quantum secure aggregation workflow (`pqsecagg`).
 
-## Current Architecture
+This repository is intended to be the shareable GitHub codebase for the project. Local-only folders such as virtual environments, temporary artifacts, and private datasets are not part of the published workflow.
 
-This repository now uses **one canonical runtime path**:
+## What This Repository Contains
 
-- `run_app.py` (primary entrypoint)
-- Flower app components from `pyproject.toml`
-- `src/server_app.py` + `src/client_app.py`
-- shared state/data/config handling in `src/shared.py`
+- Flower-based FL runtime with one canonical entrypoint: `run_app.py`
+- Aggregation baselines:
+  - `fedavg`
+  - `fedprox`
+  - `fedmedian`
+  - `scaffold`
+  - `pqsecagg`
+- PyTorch-based models for tabular sequence/classification experiments
+- Experiment configs for baseline and secure aggregation comparisons
+- Tests for aggregation logic, workflow correctness, and dataset utilities
 
-Legacy duplicate runtime flow has been removed. `src/flower_workflow.py` is kept only as a compatibility shim that delegates to `run_app.py`.
+## Repository Layout
 
-## Repository Structure
+- `run_app.py`: main runner for simulation experiments
+- `run_experiment_matrix.ps1`: convenience script to run the comparison matrix
+- `configs/`: experiment configs
+- `src/`: Flower apps, runtime code, aggregators, evaluation/logging
+- `utils/`: dataset loading, preprocessing, model helpers
+- `models/`: model definitions
+- `SecAgg/`: native secure aggregation implementation and Python bindings
+- `tests/`: automated tests
 
-- `run_app.py`: canonical app runner (`python` mode and `cli` mode)
-- `pyproject.toml`: Flower app manifest (`serverapp`, `clientapp`, default config)
-- `src/server_app.py`: `ServerApp`, strategy wiring, aggregation hook integration
-- `src/client_app.py`: `ClientApp`, client construction
-- `src/shared.py`: config loading/normalization, data prep, partitioning, evaluation, artifact/log persistence
-- `src/flower_runtime.py`: model build/parameter utilities and Flower client implementation
-- `src/strategy_hooks.py`: extension interface for secure/masked aggregation
-- `src/flower_workflow.py`: deprecated shim delegating to `run_app.py`
-- `utils/dataset.py`: CSV discovery and sampling
-- `utils/preprocess.py`: label mapping, cleanup, encoding, scaling helpers
-- `utils/model.py`: PyTorch model wrappers and artifact utilities
-- `models/lstm.py`: LSTM network definition
-- `configs/app_config_initial.json`: active baseline config
+## Requirements
 
-## Setup
+- Python 3.11 or newer
+- Windows PowerShell for the provided `.ps1` batch script
+- A local dataset prepared in CSV form
+- Build tooling if you want to rebuild the native `SecAgg` library
 
-Install dependencies:
+Python dependencies are listed in `requirements.txt`.
+
+## Installation
+
+Create and activate a virtual environment, then install dependencies:
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-## Run (Canonical)
+## Dataset Setup
 
-Default app simulation (recommended):
+The configs expect CSV data under a dataset directory such as:
 
-```powershell
-python run_app.py --config ./configs/app_config_initial.json
+```text
+./data/MERGED_CSV
 ```
 
-CLI-based execution through Flower app manifest:
+Important:
+
+- The dataset itself is not included in this repository.
+- Update each config's `dataset_dir` field to match your local dataset location.
+- Check `label_column`, `label_mode`, and any preprocessing-related config fields before running experiments.
+
+## Main Entry Points
+
+Run a single experiment:
 
 ```powershell
-python run_app.py --mode cli --config ./configs/app_config_initial.json
+.\.venv\Scripts\python.exe .\run_app.py --config .\configs\app_config_initial.json
 ```
 
-Direct CLI equivalent:
+Run the comparison matrix:
 
 ```powershell
-flwr run . --run-config "config_path='./configs/app_config_initial.json'" --stream
+powershell -ExecutionPolicy Bypass -File .\run_experiment_matrix.ps1
 ```
 
-Windows note:
+## Main Configs
 
-- If local SuperLink fails in CLI mode, `run_app.py` automatically falls back to in-process simulation mode.
-
-## Compatibility Shim
-
-This command still works but is deprecated:
-
-```powershell
-python -m src.flower_workflow --config ./configs/app_config_initial.json
-```
-
-It now only forwards to `run_app.py`.
-
-## Config (Active)
-
-Primary config file:
+Aligned comparison configs:
 
 - `configs/app_config_initial.json`
+- `configs/app_config_fedprox.json`
+- `configs/app_config_fedmedian.json`
+- `configs/app_config_scaffold.json`
+- `configs/app_config_secagg.json`
 
-Important fields:
+These are intended to keep the training/data setup aligned while changing the aggregation method.
 
-- FL loop: `num_rounds`, `num_clients`, `local_epochs`
-- Data: `dataset_dir`, `sample_size`, `test_size`, `label_mode`, `drop_columns`
-- Model/train: `model_type`, `batch_size`, `learning_rate`, `optimizer`, `scheduler`, `dropout`
-- Device/resources: `device`, `use_gpu`, `gpu_id`, `num_cpus_per_client`, `num_gpus_per_client`
-- Outputs: `artifact_path`, `run_log_path`
+Additional smoke or temporary configs may exist for fast debugging, but they are not the primary research comparison configs.
 
-## Outputs
+## Output Files
 
-After a successful run:
+Successful runs write outputs to:
 
-- Trained federated artifact at `artifact_path`
-- JSON run log at `run_log_path`
-- Per-round centralized metrics include:
+- `artifacts/*.joblib`: saved final model artifacts
+- `artifacts/logs/*.json`: detailed run logs
+
+The JSON logs include:
+
+- final model quality metrics
+- per-round centralized metrics
+- communication overhead
+- secure aggregation control/state-sync overhead
+- aggregation latency
+- client-phase latency
+- straggler and energy/resource metrics when enabled
+
+The most important top-level log sections are:
+
+- `comparison_summary`
+- `performance_summary`
+- `fit_history`
+- `centralized_history`
+
+## Reported Metrics
+
+The current codebase already records the main metrics needed for system and model evaluation:
+
+- Accuracy metrics:
   - `accuracy`
   - `balanced_accuracy`
   - `f1_macro`
-  - `test_loss`
-  - `test_accuracy_torch`
+  - `precision_macro`
+  - `recall_macro`
+  - `loss`
+- Runtime/performance metrics:
+  - `total_training_time_s`
+  - `convergence_round`
+  - `avg_aggregation_ms`
+  - `max_aggregation_ms`
+  - `avg_client_phase_ms`
+  - `max_client_phase_ms`
+- Communication/overhead metrics:
+  - `total_communication_bytes`
+  - `model_communication_bytes`
+  - `secagg_control_bytes`
+  - `secagg_state_sync_bytes`
+- Resource/heterogeneity metrics:
+  - `max_straggler_delay_s`
+  - `total_energy_mj`
 
-## Aggregation Extension Point
+## Reproducing the Main Comparison
 
-To integrate secure/post-quantum aggregation behavior:
+1. Install Python dependencies.
+2. Prepare the dataset locally and update `dataset_dir` if needed.
+3. Ensure the `SecAgg` native library is available if you want to run `pqsecagg`.
+4. Run:
 
-1. Implement a custom hook subclass in `src/strategy_hooks.py`.
-2. Wire it into `AGGREGATION_HOOK` in `src/server_app.py`.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run_experiment_matrix.ps1
+```
 
-Hook stages:
+5. Inspect the generated logs under `artifacts/logs/`.
 
-- `before_aggregate(updates, context)`
-- `after_aggregate(aggregated, context)`
+## Testing
 
-## Notes
+Run the test suite:
 
-- The README intentionally reflects the **current app-only runtime structure**.
-- Old centralized `src/train.py` / `src/predict.py` flows are no longer part of this codebase.
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+## Notes on `pqsecagg`
+
+- The config name `secagg` is supported as a compatibility alias, but the canonical method name is `pqsecagg`.
+- The secure aggregation workflow is staged internally across setup, share exchange, masked fit, and reveal/recovery phases.
+- Native secure aggregation support depends on the `SecAgg` component in this repository.
+
+## What Is Not Intended for Publication
+
+The published GitHub version should not include:
+
+- `.venv/`
+- `.vscode/`
+- local cache folders
+- temporary smoke outputs
+- private or licensed datasets
+
+The `.gitignore` is set up to exclude common local/generated clutter, but you should still review tracked files before publishing.
+
+## License
+
+This project is released under the MIT License. See `LICENSE`.

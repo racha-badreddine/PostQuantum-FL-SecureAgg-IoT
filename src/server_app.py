@@ -13,9 +13,11 @@ from src.aggregation import Aggregator, AggregationContext, FedAvgAggregator
 from src.aggregation.fedmedian import FedMedianAggregator
 from src.aggregation.fedprox import FedProxAggregator
 from src.aggregation.scaffold import ScaffoldAggregator
+from src.aggregation.secagg_aggregator import SecAggAggregator
+from src.flower_runtime import _dropout_applies_in_phase, _round_availability
 
 
-def build_aggregator(cfg: dict[str, Any]) -> Aggregator:
+def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = None) -> Aggregator:
     """Construct the aggregator from the JSON config ``aggregation`` key.
 
     Supported values:
@@ -23,6 +25,8 @@ def build_aggregator(cfg: dict[str, Any]) -> Aggregator:
         fedmedian  — coordinate-wise median (Yin et al., 2018)
         fedprox    — FedAvg + proximal term on clients (Li et al., 2020)
         scaffold   — variance-reduced with control variates (Karimireddy et al., 2020)
+        pqsecagg   — PQ secure aggregation: ML-KEM-768 + ML-DSA-65 + Shamir
+        secagg     — compatibility alias for ``pqsecagg``
     """
     method = str(cfg.get("aggregation", "fedavg")).lower()
     if method == "fedavg":
@@ -36,6 +40,29 @@ def build_aggregator(cfg: dict[str, Any]) -> Aggregator:
             num_clients=int(cfg["num_clients"]),
             server_lr=float(cfg.get("scaffold_server_lr", 1.0)),
         )
+    if method in {"pqsecagg", "secagg"}:
+        counts = [len(y) for _, y in state.partitions] if state is not None else None
+        aggregator = SecAggAggregator(
+            n_clients=int(cfg["num_clients"]),
+            client_example_counts=counts,
+            workflow_mode=True,
+            refresh_interval=int(cfg.get("secagg_refresh_interval", 10)),
+            collect_keys_once=bool(cfg.get("secagg_collect_keys_once", False)),
+            num_logical_rounds=int(cfg["num_rounds"]),
+            collect_keys_each_round=(
+                bool(cfg.get("simulate_dropout", False))
+                and str(cfg.get("secagg_dropout_phase", "full_round")).strip().lower() == "full_round"
+            ),
+            collect_kems_each_round=(
+                bool(cfg.get("simulate_dropout", False))
+                and str(cfg.get("secagg_dropout_phase", "full_round")).strip().lower() == "full_round"
+            ),
+        )
+        if not getattr(aggregator, "_lib_ok", False):
+            # When the native bridge is unavailable, disable the staged PQSecAgg
+            # workflow so the app falls back cleanly to standard FedAvg rounds.
+            aggregator._workflow_mode = False
+        return aggregator
     raise ValueError(f"Unknown aggregation method: '{method}'")
 
 
@@ -54,6 +81,30 @@ class AggregatingFedAvg(FedAvg):
         super().__init__(*args, **kwargs)
         self.aggregator = aggregator
         self._state = state
+        self._latest_parameters: Parameters | None = None
+
+    def _verbose_logging(self) -> bool:
+        return bool(self._state.config.get("verbose_system_logging", True))
+
+    def _log_server_event(self, message: str) -> None:
+        if not self._verbose_logging():
+            return
+        print(message, flush=True)
+
+    def _active_client_ids_for_round(self, logical_round: int, phase_name: str) -> list[int]:
+        cfg = self._state.config
+        if not _dropout_applies_in_phase(cfg, phase_name):
+            return list(range(int(cfg["num_clients"])))
+        active: list[int] = []
+        for cid, profile in enumerate(self._state.device_profiles):
+            if _round_availability(
+                client_id=cid,
+                logical_round=int(logical_round),
+                random_state=int(cfg.get("random_state", 42)),
+                dropout_prob=float(profile.dropout_prob),
+            ):
+                active.append(cid)
+        return active
 
     # ── Inject per-client fit config ──────────────────────────────────────
 
@@ -63,14 +114,41 @@ class AggregatingFedAvg(FedAvg):
         parameters: Parameters,
         client_manager,
     ) -> list[tuple[ClientProxy, FitIns]]:
+        self._latest_parameters = parameters
         fit_pairs = super().configure_fit(server_round, parameters, client_manager)
+        logical_round = (
+            self.aggregator.logical_round(server_round)
+            if isinstance(self.aggregator, SecAggAggregator)
+            else server_round
+        )
+        phase_name = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+        active_ids = self._active_client_ids_for_round(logical_round, phase_name)
+        if isinstance(self.aggregator, SecAggAggregator):
+            self.aggregator.set_round_active_clients(logical_round, active_ids)
+        active_suffix = (
+            f" active_ids={active_ids}"
+            if bool(self._state.config.get('log_active_client_ids', True))
+            else f" active_count={len(active_ids)}"
+        )
+        self._log_server_event(
+            f"[dispatch] server_round={server_round:03d} logical_round={logical_round:03d} "
+            f"phase={phase_name} sampled_clients={len(fit_pairs)}{active_suffix}"
+        )
         result = []
         for proxy, fit_ins in fit_pairs:
-            client_id = _resolve_proxy_id(proxy)
-            extra = self.aggregator.get_fit_config(client_id, server_round)
+            client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
+            extra = {
+                "server_round": int(server_round),
+                "logical_round": int(logical_round),
+                **self.aggregator.get_fit_config(client_id, server_round),
+            }
             if extra:
                 merged = {**fit_ins.config, **extra}
                 fit_ins = FitIns(fit_ins.parameters, merged)
+            self._log_server_event(
+                f"[dispatch] server_round={server_round:03d} logical_round={logical_round:03d} "
+                f"phase={phase_name} -> client={client_id:02d}"
+            )
             result.append((proxy, fit_ins))
         return result
 
@@ -83,21 +161,89 @@ class AggregatingFedAvg(FedAvg):
         _failures: list[BaseException] | list[tuple[ClientProxy, FitRes]],
     ):
         if not results:
+            secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+            logical_round = (
+                self.aggregator.logical_round(server_round)
+                if isinstance(self.aggregator, SecAggAggregator)
+                else server_round
+            )
+            self._log_server_event(
+                f"[aggregate] server_round={server_round:03d} logical_round={logical_round:03d} "
+                f"phase={secagg_phase} no_results=1"
+            )
             return None, {}
+
+        sampled_results = results
+        active_results = [
+            (proxy, fit_res)
+            for proxy, fit_res in results
+            if float(fit_res.metrics.get("dropped_out", 0.0)) < 0.5
+        ]
+        dropped_results = len(sampled_results) - len(active_results)
+        results = active_results
+        if not results:
+            secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+            logical_round = (
+                self.aggregator.logical_round(server_round)
+                if isinstance(self.aggregator, SecAggAggregator)
+                else server_round
+            )
+            self._log_server_event(
+                f"[aggregate] server_round={server_round:03d} logical_round={logical_round:03d} "
+                f"phase={secagg_phase} all_clients_dropped=1 sampled={len(sampled_results)}"
+            )
+            return self._latest_parameters, {"dropped_out_clients": float(dropped_results)}
 
         # Let each aggregator inspect per-client metrics before aggregating
         for proxy, fit_res in results:
-            client_id = _resolve_proxy_id(proxy)
+            client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
             self.aggregator.process_fit_result(client_id, fit_res.metrics)
 
         updates = [parameters_to_ndarrays(fit_res.parameters) for _, fit_res in results]
         weights = [int(fit_res.num_examples) for _, fit_res in results]
-        client_ids = [_resolve_proxy_id(proxy) for proxy, _ in results]
+        client_ids = [
+            _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
+            for proxy, _ in results
+        ]
 
         # Communication cost: bytes of model parameters exchanged this round
         # (uplink from clients + downlink to clients, both directions same size)
         param_bytes = sum(arr.nbytes for arr in updates[0]) if updates else 0
-        comm_cost_bytes = param_bytes * len(updates) * 2
+        model_comm_cost_bytes = param_bytes * len(updates) * 2
+        secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+        secagg_control_up_bytes = int(
+            sum(float(fit_res.metrics.get("secagg_control_uplink_bytes", 0.0)) for _, fit_res in results)
+        )
+        secagg_control_down_bytes = int(
+            sum(float(fit_res.metrics.get("secagg_control_downlink_bytes", 0.0)) for _, fit_res in results)
+        )
+        secagg_state_up_bytes = int(
+            sum(float(fit_res.metrics.get("secagg_state_uplink_bytes", 0.0)) for _, fit_res in results)
+        )
+        secagg_state_down_bytes = int(
+            sum(float(fit_res.metrics.get("secagg_state_downlink_bytes", 0.0)) for _, fit_res in results)
+        )
+        secagg_client_phase_ms = (
+            sum(float(fit_res.metrics.get("secagg_phase_client_ms", 0.0)) for _, fit_res in results)
+            / max(len(results), 1)
+        )
+        logical_round = (
+            self.aggregator.logical_round(server_round)
+            if isinstance(self.aggregator, SecAggAggregator)
+            else server_round
+        )
+        self._log_server_event(
+            f"[aggregate] server_round={server_round:03d} logical_round={logical_round:03d} "
+            f"phase={secagg_phase} received={len(results)} sampled={len(sampled_results)} "
+            f"dropped={dropped_results} client_ids={client_ids} total_examples={sum(weights)}"
+        )
+        comm_cost_bytes = (
+            model_comm_cost_bytes
+            + secagg_control_up_bytes
+            + secagg_control_down_bytes
+            + secagg_state_up_bytes
+            + secagg_state_down_bytes
+        )
 
         context = AggregationContext(
             server_round=server_round,
@@ -107,11 +253,21 @@ class AggregatingFedAvg(FedAvg):
         t0 = time.perf_counter()
         aggregated = self.aggregator.aggregate(updates, context)
         aggregation_latency_s = time.perf_counter() - t0
+        if aggregated is None:
+            if self._latest_parameters is None:
+                return None, {}
+            aggregated = parameters_to_ndarrays(self._latest_parameters)
 
         metrics_aggregated: dict[str, Any] = {}
         if self.fit_metrics_aggregation_fn:
             fit_metrics = [(fit_res.num_examples, fit_res.metrics) for _, fit_res in results]
             metrics_aggregated = self.fit_metrics_aggregation_fn(fit_metrics)
+        metrics_aggregated["dropped_out_clients"] = float(dropped_results)
+        phase_stats = (
+            self.aggregator.phase_stats(secagg_phase, len(results))
+            if isinstance(self.aggregator, SecAggAggregator)
+            else {}
+        )
 
         # Per-client resource metrics collected from fit results
         client_delays = [
@@ -133,12 +289,22 @@ class AggregatingFedAvg(FedAvg):
             {
                 "round": server_round,
                 "num_clients": len(results),
+                "num_sampled_clients": len(sampled_results),
+                "num_dropped_clients": dropped_results,
+                "secagg_phase": secagg_phase,
                 "total_examples": sum(weights),
                 "aggregation_latency_s": round(aggregation_latency_s, 6),
+                "secagg_client_phase_ms": round(secagg_client_phase_ms, 3) if isinstance(self.aggregator, SecAggAggregator) else None,
                 "communication_cost_bytes": comm_cost_bytes,
+                "model_communication_bytes": model_comm_cost_bytes,
+                "secagg_control_uplink_bytes": secagg_control_up_bytes,
+                "secagg_control_downlink_bytes": secagg_control_down_bytes,
+                "secagg_state_uplink_bytes": secagg_state_up_bytes,
+                "secagg_state_downlink_bytes": secagg_state_down_bytes,
                 "straggler_delay_s": round(straggler_delay_s, 4) if straggler_delay_s is not None else None,
                 "total_energy_mj": round(total_energy_mj, 2) if total_energy_mj is not None else None,
                 "train_loss": metrics_aggregated.get("best_val_loss"),
+                **phase_stats,
                 **{k: v for k, v in metrics_aggregated.items() if k not in _skip},
             }
         )
@@ -148,21 +314,77 @@ class AggregatingFedAvg(FedAvg):
         if total_energy_mj is not None:
             extra_log += f" energy={total_energy_mj/1000:.1f}J"
         print(
-            f"[round {server_round:03d}] agg_latency={aggregation_latency_s*1000:.1f}ms "
-            f"comm_cost={comm_cost_bytes/1024:.1f}KB{extra_log}",
+            f"[round {server_round:03d}] logical_round={logical_round:03d} phase={secagg_phase} "
+            f"agg_latency={aggregation_latency_s*1000:.1f}ms "
+            f"client_phase={secagg_client_phase_ms:.1f}ms "
+            f"comm_total={comm_cost_bytes/1024:.1f}KB "
+            f"model={model_comm_cost_bytes/1024:.1f}KB "
+            f"secagg_ctrl={(secagg_control_up_bytes + secagg_control_down_bytes)/1024:.1f}KB "
+            f"state_sync={(secagg_state_up_bytes + secagg_state_down_bytes)/1024:.1f}KB"
+            + (
+                f" survivors={phase_stats.get('secagg_survivor_count')} "
+                f"dropouts={phase_stats.get('secagg_dropout_count')}"
+                if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_survivor_count") is not None
+                else ""
+            )
+            + (
+                f" reused_keys={phase_stats.get('secagg_reused_keys')}"
+                if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_reused_keys") is not None
+                else ""
+            )
+            + (
+                " protocol_aborted=1"
+                if isinstance(self.aggregator, SecAggAggregator) and phase_stats.get("secagg_protocol_aborted")
+                else ""
+            )
+            + (
+                f" sampled={len(sampled_results)} dropped={dropped_results}"
+                if dropped_results > 0
+                else ""
+            )
+            + extra_log,
             flush=True,
         )
 
-        return ndarrays_to_parameters(aggregated), metrics_aggregated
+        out_parameters = ndarrays_to_parameters(aggregated)
+        self._latest_parameters = out_parameters
+        return out_parameters, metrics_aggregated
+
+    def configure_evaluate(
+        self,
+        server_round: int,
+        parameters: Parameters,
+        client_manager,
+    ):
+        if isinstance(self.aggregator, SecAggAggregator) and not self.aggregator.is_model_update_round(server_round):
+            return []
+        return super().configure_evaluate(server_round, parameters, client_manager)
 
 
-def _resolve_proxy_id(proxy: ClientProxy) -> int:
-    """Extract a stable integer ID from a ClientProxy."""
+def _resolve_proxy_id(proxy: ClientProxy, num_clients: int | None = None) -> int:
+    """Extract a stable integer ID from a ClientProxy.
+
+    Mirror the client-side fallback in ``flower_runtime.resolve_client_index``:
+    when Flower does not expose an explicit partition ID, simulations identify
+    the client partition as ``node_id % num_clients``. Using the raw node ID on
+    the server breaks any protocol that needs stable per-client routing across
+    phases, such as PQSecAgg.
+    """
+    partition_id = getattr(proxy, "partition_id", None)
+    if partition_id is not None:
+        return int(partition_id)
     node_config = getattr(proxy, "node_config", {}) or {}
     for key in ("partition-id", "partition_id", "cid"):
         if key in node_config:
             return int(node_config[key])
-    return int(getattr(proxy, "node_id", 0))
+    proxy_cid = getattr(proxy, "cid", None)
+    if proxy_cid is not None:
+        try:
+            return int(proxy_cid)
+        except (TypeError, ValueError):
+            pass
+    node_id = int(getattr(proxy, "node_id", 0))
+    return node_id
 
 
 def weighted_average_metrics(metrics: list[tuple[int, dict[str, Any]]]) -> dict[str, float]:
@@ -173,9 +395,19 @@ def weighted_average_metrics(metrics: list[tuple[int, dict[str, Any]]]) -> dict[
         return {}
 
     agg: dict[str, float] = {}
+    skip_keys = {
+        "client_id",
+        "secagg_phase",
+        "secagg_control_uplink_bytes",
+        "secagg_control_downlink_bytes",
+        "secagg_state_uplink_bytes",
+        "secagg_state_downlink_bytes",
+        "secagg_key_reused",
+        "secagg_phase_client_ms",
+    }
     for key in metrics[0][1].keys():
         # Skip bytes payloads (e.g. scaffold_delta_c) — not meaningful to average
-        if isinstance(metrics[0][1][key], bytes):
+        if key in skip_keys or isinstance(metrics[0][1][key], bytes):
             continue
         try:
             numerator = sum(
@@ -193,10 +425,17 @@ def server_fn(context: Context) -> ServerAppComponents:
     state = shared.get_or_prepare_state(shared.resolve_config_path_from_context(context))
     cfg = state.config
 
-    aggregator = build_aggregator(cfg)
+    aggregator = build_aggregator(cfg, state=state)
 
     def evaluate_fn(server_round: int, parameters: list[Any], _config: dict[str, Any]):
-        return shared.evaluate_global_model(server_round=server_round, parameters=parameters, state=state)
+        if isinstance(aggregator, SecAggAggregator) and not aggregator.is_model_update_round(server_round):
+            return None
+        display_round = (
+            aggregator.logical_round(server_round)
+            if isinstance(aggregator, SecAggAggregator) and server_round > 0
+            else server_round
+        )
+        return shared.evaluate_global_model(server_round=display_round, parameters=parameters, state=state)
 
     strategy = AggregatingFedAvg(
         aggregator=aggregator,
@@ -210,7 +449,10 @@ def server_fn(context: Context) -> ServerAppComponents:
         fit_metrics_aggregation_fn=weighted_average_metrics,
         evaluate_metrics_aggregation_fn=weighted_average_metrics,
     )
-    server_config = ServerConfig(num_rounds=int(cfg["num_rounds"]))
+    total_rounds = int(cfg["num_rounds"])
+    if isinstance(aggregator, SecAggAggregator):
+        total_rounds = aggregator.total_server_rounds(total_rounds)
+    server_config = ServerConfig(num_rounds=total_rounds)
     return ServerAppComponents(strategy=strategy, config=server_config)
 
 

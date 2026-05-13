@@ -1,3 +1,60 @@
-.venv
-data
-artifacts
+.venv/
+data/
+artifacts/
+
+# Python caches
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*.pyc.*
+*.pyd
+*.so
+.pytest_cache/
+.tmp_pytest_scratch/
+pytest-cache-files-*/
+
+# Local editor/project settings
+.vscode/
+.idea/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+*.tmp*
+
+# Local test/runtime scratch
+artifacts/test_tmp/
+configs/*_tmp.json
+
+# Native SecAgg build outputs
+SecAgg/build/
+SecAgg/build_auth/
+SecAgg/**/*.dll
+SecAgg/**/*.lib
+SecAgg/**/*.exp
+SecAgg/**/*.obj
+SecAgg/**/*.iobj
+SecAgg/**/*.ipdb
+SecAgg/**/*.pdb
+SecAgg/**/*.ilk
+SecAgg/**/*.idb
+SecAgg/**/*.tlog/
+SecAgg/**/*.recipe
+SecAgg/**/*.lastbuildstate
+SecAgg/**/*.vcxproj.user
+SecAgg/**/*.dir/
+SecAgg/**/*.sln.docstates
+
+# CMake / Visual Studio generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+Testing/
+*.suo
