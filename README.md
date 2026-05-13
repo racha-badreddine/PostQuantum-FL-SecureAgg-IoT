@@ -168,18 +168,6 @@ Run the test suite:
 - The secure aggregation workflow is staged internally across setup, share exchange, masked fit, and reveal/recovery phases.
 - Native secure aggregation support depends on the `SecAgg` component in this repository.
 
-## What Is Not Intended for Publication
-
-The published GitHub version should not include:
-
-- `.venv/`
-- `.vscode/`
-- local cache folders
-- temporary smoke outputs
-- private or licensed datasets
-
-The `.gitignore` is set up to exclude common local/generated clutter, but you should still review tracked files before publishing.
-
 ## License
 
 This project is released under the MIT License. See `LICENSE`.
