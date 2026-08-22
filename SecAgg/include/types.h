@@ -12,6 +12,7 @@
 #define SECAGG_SEED_LEN            32
 #define SECAGG_SHARED_SECRET_LEN   32
 #define SECAGG_ROUND_ID_LEN        16
+#define SECAGG_SESSION_ID_LEN      32
 
 /*
  * "BOX" names are kept to avoid breaking old logic and struct names,
@@ -30,6 +31,7 @@
 
 typedef uint8_t secagg_seed_t[SECAGG_SEED_LEN];
 typedef uint8_t secagg_round_id_t[SECAGG_ROUND_ID_LEN];
+typedef uint8_t secagg_session_id_t[SECAGG_SESSION_ID_LEN];
 
 typedef enum {
     SECAGG_OK              =  0,

@@ -28,6 +28,7 @@ set(SECAGG_SRC
     src/secret_sharing.c
     src/recovery.c
     src/transport.c
+    src/peer_transport.c
     src/messages.c
     src/client_round.c
     src/server_round.c
@@ -87,7 +88,7 @@ else()
     set(MATH_LIB m)
 endif()
 
-foreach(T test_shamir test_masks test_transport test_full_round)
+foreach(T test_shamir test_masks test_transport test_full_round test_peer_transport)
     add_executable(${T} test/${T}.c)
     target_link_libraries(${T} secagg ${SODIUM_LIB} ${OQS_LIB} ${MATH_LIB})
 endforeach()

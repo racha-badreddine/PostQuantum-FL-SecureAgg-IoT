@@ -239,6 +239,116 @@ class TestSecAggClientServerState:
         assert masked.dtype == np.float32
         assert not np.allclose(masked, plain)
 
+    def test_authenticated_kem_and_encrypted_peer_share_envelope(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x15" * 16
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx == idx:
+                    continue
+                peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        kem_env = clients[0].make_peer_kem_envelope(1)
+        tampered_kem = bytearray(kem_env)
+        tampered_kem[-1] ^= 0x01
+        with pytest.raises(RuntimeError):
+            clients[1].accept_peer_kem_envelope(0, bytes(tampered_kem))
+        clients[1].accept_peer_kem_envelope(0, kem_env)
+
+        key_sender = clients[0].derive_peer_share_key(0, 1)
+        key_receiver = clients[1].derive_peer_share_key(0, 1)
+        key_reverse = clients[0].derive_peer_share_key(1, 0)
+        assert key_sender == key_receiver
+        assert key_sender != key_reverse
+
+        clients[0].build_shares()
+        plaintext_share = clients[0].export_self_share(1)
+        envelope = clients[0].export_encrypted_self_share(1)
+        assert plaintext_share not in envelope
+
+        tampered_share = bytearray(envelope)
+        tampered_share[-1] ^= 0x01
+        with pytest.raises(RuntimeError):
+            clients[1].install_encrypted_self_share(0, bytes(tampered_share))
+        clients[1].install_encrypted_self_share(0, envelope)
+        clients[1].install_encrypted_self_share(0, envelope)
+
+    def test_duplicate_encrypted_peer_share_replaces_same_owner_slot(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x17" * 16
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx != idx:
+                    peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        kem_env = clients[0].make_peer_kem_envelope(1)
+        clients[1].accept_peer_kem_envelope(0, kem_env)
+        clients[0].build_shares()
+        envelope = clients[0].export_encrypted_self_share(1)
+
+        clients[1].install_encrypted_self_share(0, envelope)
+        clients[1].install_encrypted_self_share(0, envelope)
+
+    def test_cross_session_peer_kem_and_share_replay_are_rejected(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x19" * 16
+        session_a = b"a" * 32
+        session_b = b"b" * 32
+
+        a0 = SecAggClientState(client_id=0, n_clients=n_clients, update_len=update_len, round_id=round_id, session_id=session_a)
+        a1 = SecAggClientState(client_id=1, n_clients=n_clients, update_len=update_len, round_id=round_id, session_id=session_a)
+        sign0, box0 = a0.get_public_keys()
+        sign1, box1 = a1.get_public_keys()
+        identity0 = a0.export_identity()
+        identity1 = a1.export_identity()
+        for left, right_id, right_sign, right_box in ((a0, 1, sign1, box1), (a1, 0, sign0, box0)):
+            left.register_peer_keys(right_id, right_sign, right_box)
+
+        kem_a = a0.make_peer_kem_envelope(1)
+        a1.accept_peer_kem_envelope(0, kem_a)
+        a0.build_shares()
+        share_a = a0.export_encrypted_self_share(1)
+
+        b0 = SecAggClientState.from_identity(
+            client_id=0,
+            n_clients=n_clients,
+            update_len=update_len,
+            round_id=round_id,
+            session_id=session_b,
+            identity_data=identity0,
+        )
+        b1 = SecAggClientState.from_identity(
+            client_id=1,
+            n_clients=n_clients,
+            update_len=update_len,
+            round_id=round_id,
+            session_id=session_b,
+            identity_data=identity1,
+        )
+        b0.register_peer_keys(1, sign1, box1)
+        b1.register_peer_keys(0, sign0, box0)
+
+        with pytest.raises(RuntimeError):
+            b1.accept_peer_kem_envelope(0, kem_a)
+
+        kem_b = b0.make_peer_kem_envelope(1)
+        b1.accept_peer_kem_envelope(0, kem_b)
+        with pytest.raises(RuntimeError):
+            b1.install_encrypted_self_share(0, share_a)
+
     def test_client_state_round_trip(self):
         n_clients = 10
         update_len = 8
@@ -325,6 +435,98 @@ class TestSecAggClientServerState:
 
         recovery_share = clients[0].export_recovery_share(7)
         server.install_recovery_share(7, recovery_share)
+
+    def test_server_accepts_encrypted_reveal_and_rejects_tampering(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x16" * 16
+
+        server = SecAggServerState(n_clients=n_clients, update_len=update_len, round_id=round_id)
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            server.register_client_keys(idx, sign_pk, box_pk)
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx == idx:
+                    continue
+                peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        for client in clients:
+            client.build_shares()
+        server.finalize_round(list(range(7)))
+        server_box_pk = server.get_public_key()
+
+        envelope = clients[0].make_self_reveal_envelope(0, server_box_pk)
+        tampered = bytearray(envelope)
+        tampered[-1] ^= 0x01
+        with pytest.raises(RuntimeError):
+            server.accept_self_reveal_envelope(bytes(tampered))
+        server.accept_self_reveal_envelope(envelope)
+
+    def test_duplicate_encrypted_reveal_envelope_is_rejected(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x18" * 16
+
+        server = SecAggServerState(n_clients=n_clients, update_len=update_len, round_id=round_id)
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id)
+            for i in range(n_clients)
+        ]
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            server.register_client_keys(idx, sign_pk, box_pk)
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx != idx:
+                    peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        for client in clients:
+            client.build_shares()
+        server.finalize_round(list(range(7)))
+        server_box_pk = server.get_public_key()
+
+        self_envelope = clients[0].make_self_reveal_envelope(0, server_box_pk)
+        server.accept_self_reveal_envelope(self_envelope)
+        with pytest.raises(RuntimeError):
+            server.accept_self_reveal_envelope(self_envelope)
+
+        recovery_envelope = clients[0].make_recovery_reveal_envelope(7, server_box_pk)
+        server.accept_recovery_reveal_envelope(recovery_envelope)
+        with pytest.raises(RuntimeError):
+            server.accept_recovery_reveal_envelope(recovery_envelope)
+
+    def test_cross_session_reveal_envelope_replay_is_rejected(self):
+        n_clients = 10
+        update_len = 8
+        round_id = b"\x1a" * 16
+        session_a = b"a" * 32
+        session_b = b"b" * 32
+
+        server_a = SecAggServerState(n_clients=n_clients, update_len=update_len, round_id=round_id, session_id=session_a)
+        server_b = SecAggServerState(n_clients=n_clients, update_len=update_len, round_id=round_id, session_id=session_b)
+        clients = [
+            SecAggClientState(client_id=i, n_clients=n_clients, update_len=update_len, round_id=round_id, session_id=session_a)
+            for i in range(n_clients)
+        ]
+        public_keys = [client.get_public_keys() for client in clients]
+        for idx, (sign_pk, box_pk) in enumerate(public_keys):
+            server_a.register_client_keys(idx, sign_pk, box_pk)
+            server_b.register_client_keys(idx, sign_pk, box_pk)
+            for peer_idx, peer in enumerate(clients):
+                if peer_idx != idx:
+                    peer.register_peer_keys(idx, sign_pk, box_pk)
+
+        for client in clients:
+            client.build_shares()
+        server_a.finalize_round(list(range(7)))
+        server_b.finalize_round(list(range(7)))
+
+        envelope = clients[0].make_self_reveal_envelope(0, server_a.get_public_key())
+        with pytest.raises(RuntimeError):
+            server_b.accept_self_reveal_envelope(envelope)
 
     def test_generic_server_auth_signature_roundtrip(self):
         message = b"server-control-payload"

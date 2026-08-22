@@ -21,6 +21,16 @@ int secagg_kdf(
     const char              *label
 );
 
+int secagg_kdf_info(
+    uint8_t                  out[SECAGG_SEED_LEN],
+    const uint8_t           *key_material,
+    size_t                   key_len,
+    const uint8_t           *salt,
+    size_t                   salt_len,
+    const uint8_t           *info,
+    size_t                   info_len
+);
+
 /*
  * PRG: XSalsa20 keystream from seed → float array in (-1,1].
  * Nonce = 0 (seed is fresh uniform per use).

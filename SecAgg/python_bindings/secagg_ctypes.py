@@ -24,6 +24,8 @@ SECAGG_SIGN_PK_LEN = 1952
 SECAGG_SIGN_SK_LEN = 4032
 SECAGG_SIG_LEN = 3309
 SECAGG_BOX_PK_LEN = 1184
+SECAGG_SESSION_ID_LEN = 32
+DEFAULT_SESSION_ID = b"\x00" * SECAGG_SESSION_ID_LEN
 
 
 # ── Locate the shared library ──────────────────────────────────────────────────
@@ -106,6 +108,7 @@ if _LIB_PATH is not None:
             ctypes.c_int,
             ctypes.c_uint32,
             ctypes.c_char_p,
+            ctypes.c_char_p,
         ]
         _lib.secagg_client_new.restype = ctypes.c_void_p
 
@@ -139,6 +142,14 @@ if _LIB_PATH is not None:
         ]
         _lib.secagg_client_make_peer_kem_ciphertext.restype = ctypes.c_int
 
+        _lib.secagg_client_make_peer_kem_envelope.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        _lib.secagg_client_make_peer_kem_envelope.restype = ctypes.c_int
+
         _lib.secagg_client_accept_peer_kem_ciphertext.argtypes = [
             ctypes.c_void_p,
             ctypes.c_int,
@@ -146,6 +157,14 @@ if _LIB_PATH is not None:
             ctypes.c_uint32,
         ]
         _lib.secagg_client_accept_peer_kem_ciphertext.restype = ctypes.c_int
+
+        _lib.secagg_client_accept_peer_kem_envelope.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_accept_peer_kem_envelope.restype = ctypes.c_int
 
         _lib.secagg_client_build_shares.argtypes = [ctypes.c_void_p]
         _lib.secagg_client_build_shares.restype = ctypes.c_int
@@ -166,6 +185,16 @@ if _LIB_PATH is not None:
             ]
             fn.restype = ctypes.c_int
 
+        for fn_name in ("secagg_client_export_encrypted_self_share", "secagg_client_export_encrypted_recovery_share"):
+            fn = getattr(_lib, fn_name)
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_uint32),
+            ]
+            fn.restype = ctypes.c_int
+
         for fn_name in ("secagg_client_install_self_share", "secagg_client_install_recovery_share"):
             fn = getattr(_lib, fn_name)
             fn.argtypes = [
@@ -175,6 +204,37 @@ if _LIB_PATH is not None:
                 ctypes.c_uint32,
             ]
             fn.restype = ctypes.c_int
+
+        for fn_name in ("secagg_client_install_encrypted_self_share", "secagg_client_install_encrypted_recovery_share"):
+            fn = getattr(_lib, fn_name)
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.c_uint32,
+            ]
+            fn.restype = ctypes.c_int
+
+        for fn_name in ("secagg_client_make_self_reveal_envelope", "secagg_client_make_recovery_reveal_envelope"):
+            fn = getattr(_lib, fn_name)
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_void_p),
+                ctypes.POINTER(ctypes.c_uint32),
+            ]
+            fn.restype = ctypes.c_int
+
+        _lib.secagg_client_derive_peer_share_key.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(ctypes.c_uint8),
+            ctypes.c_uint32,
+        ]
+        _lib.secagg_client_derive_peer_share_key.restype = ctypes.c_int
 
         _lib.secagg_client_mask_update.argtypes = [
             ctypes.c_void_p,
@@ -194,6 +254,7 @@ if _LIB_PATH is not None:
             ctypes.c_int,
             ctypes.c_int,
             ctypes.c_uint32,
+            ctypes.c_char_p,
             ctypes.c_char_p,
             ctypes.POINTER(ctypes.c_uint8),
             ctypes.c_uint32,
@@ -216,6 +277,7 @@ if _LIB_PATH is not None:
         _lib.secagg_server_new.argtypes = [
             ctypes.c_int,
             ctypes.c_uint32,
+            ctypes.c_char_p,
             ctypes.c_char_p,
         ]
         _lib.secagg_server_new.restype = ctypes.c_void_p
@@ -268,6 +330,15 @@ if _LIB_PATH is not None:
             ctypes.c_uint32,
         ]
         _lib.secagg_server_install_recovery_share.restype = ctypes.c_int
+
+        for fn_name in ("secagg_server_accept_self_reveal_envelope", "secagg_server_accept_recovery_reveal_envelope"):
+            fn = getattr(_lib, fn_name)
+            fn.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint8),
+                ctypes.c_uint32,
+            ]
+            fn.restype = ctypes.c_int
 
         _lib.secagg_server_recover_aggregate.argtypes = [
             ctypes.c_void_p,
@@ -527,14 +598,25 @@ class SecAggSimulator:
 class SecAggClientState:
     """Client-local SecAgg round state for real protocol integration."""
 
-    def __init__(self, client_id: int, n_clients: int, update_len: int, round_id: bytes) -> None:
+    def __init__(
+        self,
+        client_id: int,
+        n_clients: int,
+        update_len: int,
+        round_id: bytes,
+        session_id: bytes | None = None,
+    ) -> None:
         _require_lib()
         if len(round_id) != 16:
             raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
+        session_id = session_id if session_id is not None else DEFAULT_SESSION_ID
+        if len(session_id) != SECAGG_SESSION_ID_LEN:
+            raise ValueError(f"session_id must be exactly {SECAGG_SESSION_ID_LEN} bytes, got {len(session_id)}")
         self.client_id = client_id
         self.n_clients = n_clients
         self.update_len = update_len
-        self._handle = _lib.secagg_client_new(client_id, n_clients, update_len, round_id)
+        self.session_id = session_id
+        self._handle = _lib.secagg_client_new(client_id, n_clients, update_len, session_id, round_id)
         if self._handle is None:
             raise RuntimeError(f"secagg_client_new failed: {_last_error()}")
 
@@ -546,18 +628,24 @@ class SecAggClientState:
         update_len: int,
         round_id: bytes,
         identity_data: bytes,
+        session_id: bytes | None = None,
     ) -> "SecAggClientState":
         _require_lib()
         if len(round_id) != 16:
             raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
+        session_id = session_id if session_id is not None else DEFAULT_SESSION_ID
+        if len(session_id) != SECAGG_SESSION_ID_LEN:
+            raise ValueError(f"session_id must be exactly {SECAGG_SESSION_ID_LEN} bytes, got {len(session_id)}")
         obj = cls.__new__(cls)
         obj.client_id = client_id
         obj.n_clients = n_clients
         obj.update_len = update_len
+        obj.session_id = session_id
         obj._handle = _lib.secagg_client_new_with_identity(
             client_id,
             n_clients,
             update_len,
+            session_id,
             round_id,
             _as_u8_array(identity_data),
             len(identity_data),
@@ -573,6 +661,7 @@ class SecAggClientState:
         obj.client_id = -1
         obj.n_clients = 0
         obj.update_len = 0
+        obj.session_id = None
         obj._handle = _lib.secagg_client_import_state(_as_u8_array(state_data), len(state_data))
         if obj._handle is None:
             raise RuntimeError(f"secagg_client_import_state failed: {_last_error()}")
@@ -611,11 +700,24 @@ class SecAggClientState:
         _check_rc(rc, f"secagg_client_make_peer_kem_ciphertext(peer={peer_id})")
         return _copy_out_buffer(ptr, length.value)
 
+    def make_peer_kem_envelope(self, peer_id: int) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_make_peer_kem_envelope(self._handle, peer_id, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, f"secagg_client_make_peer_kem_envelope(peer={peer_id})")
+        return _copy_out_buffer(ptr, length.value)
+
     def accept_peer_kem_ciphertext(self, peer_id: int, kem_ct: bytes) -> None:
         rc = _lib.secagg_client_accept_peer_kem_ciphertext(
             self._handle, peer_id, _as_u8_array(kem_ct), len(kem_ct)
         )
         _check_rc(rc, f"secagg_client_accept_peer_kem_ciphertext(peer={peer_id})")
+
+    def accept_peer_kem_envelope(self, peer_id: int, envelope: bytes) -> None:
+        rc = _lib.secagg_client_accept_peer_kem_envelope(
+            self._handle, peer_id, _as_u8_array(envelope), len(envelope)
+        )
+        _check_rc(rc, f"secagg_client_accept_peer_kem_envelope(peer={peer_id})")
 
     def build_shares(self) -> None:
         _check_rc(_lib.secagg_client_build_shares(self._handle), "secagg_client_build_shares")
@@ -635,11 +737,25 @@ class SecAggClientState:
         _check_rc(rc, f"secagg_client_export_self_share(recipient={recipient_id})")
         return _copy_out_buffer(ptr, length.value)
 
+    def export_encrypted_self_share(self, recipient_id: int) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_export_encrypted_self_share(self._handle, recipient_id, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, f"secagg_client_export_encrypted_self_share(recipient={recipient_id})")
+        return _copy_out_buffer(ptr, length.value)
+
     def export_recovery_share(self, recipient_id: int) -> bytes:
         ptr = ctypes.c_void_p()
         length = ctypes.c_uint32()
         rc = _lib.secagg_client_export_recovery_share(self._handle, recipient_id, ctypes.byref(ptr), ctypes.byref(length))
         _check_rc(rc, f"secagg_client_export_recovery_share(recipient={recipient_id})")
+        return _copy_out_buffer(ptr, length.value)
+
+    def export_encrypted_recovery_share(self, recipient_id: int) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_export_encrypted_recovery_share(self._handle, recipient_id, ctypes.byref(ptr), ctypes.byref(length))
+        _check_rc(rc, f"secagg_client_export_encrypted_recovery_share(recipient={recipient_id})")
         return _copy_out_buffer(ptr, length.value)
 
     def install_self_share(self, owner_id: int, share_data: bytes) -> None:
@@ -648,11 +764,57 @@ class SecAggClientState:
         )
         _check_rc(rc, f"secagg_client_install_self_share(owner={owner_id})")
 
+    def install_encrypted_self_share(self, sender_id: int, envelope: bytes) -> None:
+        rc = _lib.secagg_client_install_encrypted_self_share(
+            self._handle, sender_id, _as_u8_array(envelope), len(envelope)
+        )
+        _check_rc(rc, f"secagg_client_install_encrypted_self_share(sender={sender_id})")
+
     def install_recovery_share(self, owner_id: int, share_data: bytes) -> None:
         rc = _lib.secagg_client_install_recovery_share(
             self._handle, owner_id, _as_u8_array(share_data), len(share_data)
         )
         _check_rc(rc, f"secagg_client_install_recovery_share(owner={owner_id})")
+
+    def install_encrypted_recovery_share(self, sender_id: int, envelope: bytes) -> None:
+        rc = _lib.secagg_client_install_encrypted_recovery_share(
+            self._handle, sender_id, _as_u8_array(envelope), len(envelope)
+        )
+        _check_rc(rc, f"secagg_client_install_encrypted_recovery_share(sender={sender_id})")
+
+    def make_self_reveal_envelope(self, target_id: int, server_box_pk: bytes) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_make_self_reveal_envelope(
+            self._handle,
+            target_id,
+            _as_u8_array(server_box_pk),
+            len(server_box_pk),
+            ctypes.byref(ptr),
+            ctypes.byref(length),
+        )
+        _check_rc(rc, f"secagg_client_make_self_reveal_envelope(target={target_id})")
+        return _copy_out_buffer(ptr, length.value)
+
+    def make_recovery_reveal_envelope(self, target_id: int, server_box_pk: bytes) -> bytes:
+        ptr = ctypes.c_void_p()
+        length = ctypes.c_uint32()
+        rc = _lib.secagg_client_make_recovery_reveal_envelope(
+            self._handle,
+            target_id,
+            _as_u8_array(server_box_pk),
+            len(server_box_pk),
+            ctypes.byref(ptr),
+            ctypes.byref(length),
+        )
+        _check_rc(rc, f"secagg_client_make_recovery_reveal_envelope(target={target_id})")
+        return _copy_out_buffer(ptr, length.value)
+
+    def derive_peer_share_key(self, sender_id: int, receiver_id: int) -> bytes:
+        key = (ctypes.c_uint8 * 32)()
+        rc = _lib.secagg_client_derive_peer_share_key(self._handle, sender_id, receiver_id, key, 32)
+        _check_rc(rc, f"secagg_client_derive_peer_share_key(sender={sender_id}, receiver={receiver_id})")
+        return bytes(key)
 
     def mask_update(self, update: np.ndarray, active_bits: int) -> np.ndarray:
         if update.dtype == np.float32 and update.flags["C_CONTIGUOUS"]:
@@ -685,11 +847,21 @@ class SecAggClientState:
 class SecAggServerState:
     """Server-local SecAgg round state for real protocol integration."""
 
-    def __init__(self, n_clients: int, update_len: int, round_id: bytes) -> None:
+    def __init__(
+        self,
+        n_clients: int,
+        update_len: int,
+        round_id: bytes,
+        session_id: bytes | None = None,
+    ) -> None:
         _require_lib()
         if len(round_id) != 16:
             raise ValueError(f"round_id must be exactly 16 bytes, got {len(round_id)}")
-        self._handle = _lib.secagg_server_new(n_clients, update_len, round_id)
+        session_id = session_id if session_id is not None else DEFAULT_SESSION_ID
+        if len(session_id) != SECAGG_SESSION_ID_LEN:
+            raise ValueError(f"session_id must be exactly {SECAGG_SESSION_ID_LEN} bytes, got {len(session_id)}")
+        self.session_id = session_id
+        self._handle = _lib.secagg_server_new(n_clients, update_len, session_id, round_id)
         if self._handle is None:
             raise RuntimeError(f"secagg_server_new failed: {_last_error()}")
 
@@ -742,6 +914,18 @@ class SecAggServerState:
             self._handle, target_id, _as_u8_array(share_data), len(share_data)
         )
         _check_rc(rc, f"secagg_server_install_recovery_share(target={target_id})")
+
+    def accept_self_reveal_envelope(self, envelope: bytes) -> None:
+        rc = _lib.secagg_server_accept_self_reveal_envelope(
+            self._handle, _as_u8_array(envelope), len(envelope)
+        )
+        _check_rc(rc, "secagg_server_accept_self_reveal_envelope")
+
+    def accept_recovery_reveal_envelope(self, envelope: bytes) -> None:
+        rc = _lib.secagg_server_accept_recovery_reveal_envelope(
+            self._handle, _as_u8_array(envelope), len(envelope)
+        )
+        _check_rc(rc, "secagg_server_accept_recovery_reveal_envelope")
 
     def recover_aggregate(self, update_len: int) -> np.ndarray:
         result = np.zeros(update_len, dtype=np.float32)

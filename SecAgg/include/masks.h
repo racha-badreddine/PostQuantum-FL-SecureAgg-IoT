@@ -13,13 +13,15 @@ typedef struct {
     secagg_seed_t pairwise_seed[SECAGG_MAX_CLIENTS]; /* [client_id] unused */
     uint32_t pairwise_base_mask;
 
+    secagg_session_id_t session_id;
     secagg_round_id_t round_id;
     float *scratch;
     size_t scratch_len;
 } secagg_mask_state_t;
 
 int  masks_init(secagg_mask_state_t *s, int client_id, int n,
-                size_t update_len, const secagg_round_id_t round_id);
+                size_t update_len, const secagg_session_id_t session_id,
+                const secagg_round_id_t round_id);
 
 /*
  * Register shared secret and derive pairwise seed immediately.

@@ -110,6 +110,20 @@ int secagg_kdf(
     );
 }
 
+int secagg_kdf_info(
+    uint8_t        out[SECAGG_SEED_LEN],
+    const uint8_t *key_material,
+    size_t         key_len,
+    const uint8_t *salt,
+    size_t         salt_len,
+    const uint8_t *info,
+    size_t         info_len
+) {
+    if (!out || !key_material || key_len == 0 || !salt || salt_len == 0 || !info || info_len == 0)
+        return SECAGG_ERR_PARAM;
+    return secagg_hkdf_sha256(out, SECAGG_SEED_LEN, key_material, key_len, salt, salt_len, info, info_len);
+}
+
 int secagg_prg(float *out, const uint8_t seed[SECAGG_SEED_LEN], size_t n_floats) {
     if (!out || !seed || n_floats == 0) return SECAGG_ERR_PARAM;
 

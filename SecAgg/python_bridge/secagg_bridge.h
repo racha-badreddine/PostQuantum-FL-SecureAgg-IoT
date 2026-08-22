@@ -86,6 +86,7 @@ SECAGG_API secagg_client_handle_t *secagg_client_new(
     int            client_id,
     int            n_clients,
     uint32_t       update_len,
+    const uint8_t *session_id,
     const uint8_t *round_id
 );
 
@@ -115,11 +116,25 @@ SECAGG_API int secagg_client_make_peer_kem_ciphertext(
     uint32_t               *kem_ct_len_out
 );
 
+SECAGG_API int secagg_client_make_peer_kem_envelope(
+    secagg_client_handle_t *client,
+    int                     peer_id,
+    uint8_t               **env_out,
+    uint32_t               *env_len_out
+);
+
 SECAGG_API int secagg_client_accept_peer_kem_ciphertext(
     secagg_client_handle_t *client,
     int                     peer_id,
     const uint8_t          *kem_ct,
     uint32_t                kem_ct_len
+);
+
+SECAGG_API int secagg_client_accept_peer_kem_envelope(
+    secagg_client_handle_t *client,
+    int                     peer_id,
+    const uint8_t          *env,
+    uint32_t                env_len
 );
 
 SECAGG_API int secagg_client_build_shares(secagg_client_handle_t *client);
@@ -136,11 +151,25 @@ SECAGG_API int secagg_client_export_self_share(
     uint32_t               *share_len_out
 );
 
+SECAGG_API int secagg_client_export_encrypted_self_share(
+    secagg_client_handle_t *client,
+    int                     recipient_id,
+    uint8_t               **env_out,
+    uint32_t               *env_len_out
+);
+
 SECAGG_API int secagg_client_export_recovery_share(
     secagg_client_handle_t *client,
     int                     recipient_id,
     uint8_t               **share_out,
     uint32_t               *share_len_out
+);
+
+SECAGG_API int secagg_client_export_encrypted_recovery_share(
+    secagg_client_handle_t *client,
+    int                     recipient_id,
+    uint8_t               **env_out,
+    uint32_t               *env_len_out
 );
 
 SECAGG_API int secagg_client_install_self_share(
@@ -150,11 +179,51 @@ SECAGG_API int secagg_client_install_self_share(
     uint32_t                share_len
 );
 
+SECAGG_API int secagg_client_install_encrypted_self_share(
+    secagg_client_handle_t *client,
+    int                     sender_id,
+    const uint8_t          *env,
+    uint32_t                env_len
+);
+
 SECAGG_API int secagg_client_install_recovery_share(
     secagg_client_handle_t *client,
     int                     owner_id,
     const uint8_t          *share_data,
     uint32_t                share_len
+);
+
+SECAGG_API int secagg_client_install_encrypted_recovery_share(
+    secagg_client_handle_t *client,
+    int                     sender_id,
+    const uint8_t          *env,
+    uint32_t                env_len
+);
+
+SECAGG_API int secagg_client_make_self_reveal_envelope(
+    secagg_client_handle_t *client,
+    int                     target_id,
+    const uint8_t          *server_box_pk,
+    uint32_t                server_box_pk_len,
+    uint8_t               **env_out,
+    uint32_t               *env_len_out
+);
+
+SECAGG_API int secagg_client_make_recovery_reveal_envelope(
+    secagg_client_handle_t *client,
+    int                     target_id,
+    const uint8_t          *server_box_pk,
+    uint32_t                server_box_pk_len,
+    uint8_t               **env_out,
+    uint32_t               *env_len_out
+);
+
+SECAGG_API int secagg_client_derive_peer_share_key(
+    secagg_client_handle_t *client,
+    int                     sender_id,
+    int                     receiver_id,
+    uint8_t                *key_out,
+    uint32_t                key_cap
 );
 
 SECAGG_API int secagg_client_mask_update(
@@ -173,6 +242,7 @@ SECAGG_API secagg_client_handle_t *secagg_client_new_with_identity(
     int            client_id,
     int            n_clients,
     uint32_t       update_len,
+    const uint8_t *session_id,
     const uint8_t *round_id,
     const uint8_t *identity_data,
     uint32_t       identity_len
@@ -196,6 +266,7 @@ SECAGG_API void secagg_buffer_free(void *ptr);
 SECAGG_API secagg_server_handle_t *secagg_server_new(
     int            n_clients,
     uint32_t       update_len,
+    const uint8_t *session_id,
     const uint8_t *round_id
 );
 
@@ -239,6 +310,18 @@ SECAGG_API int secagg_server_install_recovery_share(
     int                     target_id,
     const uint8_t          *share_data,
     uint32_t                share_len
+);
+
+SECAGG_API int secagg_server_accept_self_reveal_envelope(
+    secagg_server_handle_t *server,
+    const uint8_t          *env,
+    uint32_t                env_len
+);
+
+SECAGG_API int secagg_server_accept_recovery_reveal_envelope(
+    secagg_server_handle_t *server,
+    const uint8_t          *env,
+    uint32_t                env_len
 );
 
 SECAGG_API int secagg_server_recover_aggregate(

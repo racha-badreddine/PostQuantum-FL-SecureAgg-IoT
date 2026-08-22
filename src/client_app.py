@@ -19,6 +19,7 @@ def client_fn(context: Context) -> Client:
 		num_classes=state.num_classes,
 		config=state.config,
 		device_profile=profile,
+		local_state=getattr(context, "state", None),
 	).to_client()
 
 

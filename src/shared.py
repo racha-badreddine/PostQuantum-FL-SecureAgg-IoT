@@ -27,7 +27,13 @@ if str(_REPO_ROOT) not in sys.path:
 	sys.path.insert(0, str(_REPO_ROOT))
 
 from src import flower_runtime as rt
-from src.device_profiles import DeviceProfile, assign_profiles, profile_summary
+from src.device_profiles import DeviceProfile, assign_profiles, profile_summary, profiles_from_assignment
+from src.resource_model import (
+	RESOURCE_MODEL_MODE,
+	dropout_expectations,
+	dropout_realization_summary,
+	legacy_mj_conversions,
+)
 
 from utils.dataset import list_csv_files, sample_rows_from_files
 from utils.model import save_artifact
@@ -239,6 +245,10 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"sample_size_auto_max": None,
 		"test_size": 0.2,
 		"random_state": 42,
+		"profile_seed": None,
+		"dropout_seed": None,
+		"training_seed": None,
+		"data_partition_seed": None,
 		"drop_columns": [],
 		"num_rounds": 50,
 		"num_clients": 10,
@@ -285,12 +295,19 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"simulate_dropout": False,          # True → unavailable clients raise & are counted as failures
 		"secagg_dropout_phase": "full_round",  # full_round or post_setup (drop only after collect_shares)
 		"device_distribution": None,        # null = DEFAULT_DISTRIBUTION; or list of [name, weight] pairs
+		"profile_assignment": None,         # explicit per-client profile names; overrides sampling weights
+		"resource_model_mode": RESOURCE_MODEL_MODE,
+		"inject_wallclock_delay": False,
+		"isolated_host_local_training_compute_s": None,
 		"verbose_system_logging": True,
 		"log_active_client_ids": True,
 		"log_client_phase_details": True,
 	}
 
 	cfg = {**defaults, **loaded}
+	for seed_key in ("profile_seed", "dropout_seed", "training_seed", "data_partition_seed"):
+		if cfg[seed_key] is None:
+			cfg[seed_key] = int(cfg["random_state"])
 	cfg["aggregation"] = str(cfg["aggregation"]).lower()
 	if cfg["aggregation"] == "secagg":
 		cfg["aggregation"] = "pqsecagg"
@@ -319,6 +336,8 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		raise ValueError("sample_size_auto_min must be > 0")
 	if cfg["sample_size_auto_max"] is not None and int(cfg["sample_size_auto_max"]) <= 0:
 		raise ValueError("sample_size_auto_max must be > 0 when provided")
+	if cfg.get("profile_assignment") is not None and len(list(cfg["profile_assignment"])) != int(cfg["num_clients"]):
+		raise ValueError("profile_assignment length must equal num_clients")
 	if float(cfg["test_size"]) <= 0 or float(cfg["test_size"]) >= 1:
 		raise ValueError("test_size must be between 0 and 1")
 	if int(cfg.get("secagg_refresh_interval", 10)) <= 0:
@@ -387,7 +406,7 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 	sampled_df = sample_rows_from_files(
 		files,
 		sample_size=resolved_sample_size,
-		random_state=int(config["random_state"]),
+		random_state=int(config["data_partition_seed"]),
 	)
 	x, y, feature_columns, prep_stats = preprocess_sampled_dataframe(
 		sampled_df,
@@ -399,7 +418,7 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 		x,
 		y,
 		test_size=float(config["test_size"]),
-		random_state=int(config["random_state"]),
+		random_state=int(config["data_partition_seed"]),
 		stratify=y,
 	)
 	x_train, x_test, scaler = fit_transform_features(x_train_df, x_test_df)
@@ -409,21 +428,30 @@ def get_or_prepare_state(config_path: str | None = None) -> PreparedState:
 		x_train=x_train,
 		y_train=y_train,
 		num_clients=num_clients,
-		random_state=int(config["random_state"]),
+		random_state=int(config["data_partition_seed"]),
 	)
 
-	# Assign a device profile to each client (deterministic, seeded)
+	# Resolve device profiles once per experiment. Explicit assignments are
+	# authoritative; sampling weights remain metadata, not fleet shares.
 	raw_dist = config.get("device_distribution")
 	dist = (
 		[(str(name), float(w)) for name, w in raw_dist]
 		if isinstance(raw_dist, list)
 		else None
 	)
-	profiles = assign_profiles(
-		num_clients=num_clients,
-		distribution=dist,
-		random_state=int(config["random_state"]),
-	)
+	raw_assignment = config.get("profile_assignment")
+	if isinstance(raw_assignment, list) and raw_assignment:
+		profiles = profiles_from_assignment([str(v) for v in raw_assignment], num_clients=num_clients)
+		config["profile_assignment_source"] = "explicit"
+	else:
+		profiles = assign_profiles(
+			num_clients=num_clients,
+			distribution=dist,
+			random_state=int(config["profile_seed"]),
+		)
+		config["profile_assignment_source"] = "sampled"
+	config["resolved_profile_assignment"] = [p.name for p in profiles]
+	config["profile_sampling_weights"] = dist
 	print(
 		f"[device profiles] {profile_summary(profiles)}",
 		flush=True,
@@ -528,6 +556,16 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 				"max_straggler_delay_s": None,
 				"total_energy_mj": None,
 			},
+			"host_metrics": {
+				"wall_clock_s": None,
+				"client_compute_s": 0.0,
+				"peak_rss_mb": None,
+			},
+			"modeled_resource_metrics": {
+				"modeled_total_experiment_time_s": 0.0,
+				"modeled_total_energy_j": 0.0,
+			},
+			"dropout_metrics": {},
 			"phase_summary": {},
 		}
 
@@ -538,6 +576,26 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 	client_phase_latencies = [float(h.get("secagg_client_phase_ms", 0.0) or 0.0) for h in fit_history]
 	straggler_values = [float(h["straggler_delay_s"]) for h in fit_history if h.get("straggler_delay_s") is not None]
 	energy_values = [float(h["total_energy_mj"]) for h in fit_history if h.get("total_energy_mj") is not None]
+	modeled_energy_values = [
+		float(h["modeled_phase_total_energy_j"])
+		for h in fit_history
+		if h.get("modeled_phase_total_energy_j") is not None
+	]
+	modeled_phase_times = [
+		float(h["modeled_phase_time_s"])
+		for h in fit_history
+		if h.get("modeled_phase_time_s") is not None
+	]
+	host_compute_values = [
+		float(h.get("host_phase_compute_s", 0.0) or 0.0)
+		for h in fit_history
+	]
+	host_rss_values = [
+		float(h[k])
+		for h in fit_history
+		for k in ("host_peak_rss_mb", "host_rss_after_mb")
+		if h.get(k) is not None
+	]
 
 	phase_summary: dict[str, dict[str, Any]] = {}
 	for row in fit_history:
@@ -555,6 +613,10 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 				"reused_keys": 0,
 				"survivor_count": None,
 				"dropout_count": None,
+				"survivor_count_per_round": [],
+				"dropout_count_per_round": [],
+				"abort_rounds": [],
+				"modeled_phase_time_s": [],
 			},
 		)
 		entry["rounds"] += 1
@@ -566,18 +628,50 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 		entry["avg_client_phase_ms"] += float(row.get("secagg_client_phase_ms", 0.0) or 0.0)
 		entry["reused_keys"] += int(row.get("secagg_reused_keys", 0) or 0)
 		if row.get("secagg_survivor_count") is not None:
-			entry["survivor_count"] = int(row["secagg_survivor_count"])
+			survivors = int(row["secagg_survivor_count"])
+			entry["survivor_count"] = survivors
+			entry["survivor_count_per_round"].append(survivors)
 		if row.get("secagg_dropout_count") is not None:
-			entry["dropout_count"] = int(row["secagg_dropout_count"])
+			dropouts = int(row["secagg_dropout_count"])
+			entry["dropout_count"] = dropouts
+			entry["dropout_count_per_round"].append(dropouts)
+		if bool(row.get("secagg_protocol_aborted", False)):
+			entry["abort_rounds"].append(int(row.get("logical_round", row.get("round", 0)) or 0))
+		if row.get("modeled_phase_time_s") is not None:
+			entry["modeled_phase_time_s"].append(float(row["modeled_phase_time_s"]))
 
 	for entry in phase_summary.values():
 		entry["avg_aggregation_ms"] = round(entry["avg_aggregation_ms"] / max(entry["rounds"], 1), 3)
 		entry["avg_client_phase_ms"] = round(entry["avg_client_phase_ms"] / max(entry["rounds"], 1), 3)
+		if entry["survivor_count_per_round"]:
+			active = entry["survivor_count_per_round"]
+			entry["mean_active_clients"] = round(float(np.mean(active)), 6)
+			entry["std_active_clients"] = round(float(np.std(active, ddof=0)), 6)
+			entry["min_active_clients"] = int(min(active))
+			entry["max_active_clients"] = int(max(active))
+		if entry["dropout_count_per_round"]:
+			entry["mean_dropout_count"] = round(float(np.mean(entry["dropout_count_per_round"])), 6)
+		if entry["modeled_phase_time_s"]:
+			entry["modeled_phase_time_total_s"] = round(float(sum(entry["modeled_phase_time_s"])), 6)
+			entry["modeled_phase_time_max_s"] = round(float(max(entry["modeled_phase_time_s"])), 6)
 
 	logical_rounds_completed = sum(1 for row in fit_history if str(row.get("secagg_phase", "train")) == "collect_reveals")
 	if logical_rounds_completed == 0:
 		logical_rounds_completed = len(fit_history)
 
+	dropout_phase = phase_summary.get("masked_fit") or phase_summary.get("train") or {}
+	active_counts = [int(v) for v in dropout_phase.get("survivor_count_per_round", [])]
+	num_clients = max(
+		[int(v) + int(d) for v, d in zip(
+			dropout_phase.get("survivor_count_per_round", []),
+			dropout_phase.get("dropout_count_per_round", []),
+		)] or [0]
+	)
+	dropout_metrics = (
+		dropout_realization_summary(active_counts, threshold=7, num_clients=num_clients)
+		if active_counts
+		else {}
+	)
 	return {
 		"rounds_completed": len(fit_history),
 		"logical_rounds_completed": logical_rounds_completed,
@@ -597,6 +691,16 @@ def summarize_fit_history(fit_history: list[dict[str, Any]]) -> dict[str, Any]:
 			"max_straggler_delay_s": round(max(straggler_values), 4) if straggler_values else None,
 			"total_energy_mj": round(sum(energy_values), 2) if energy_values else None,
 		},
+		"host_metrics": {
+			"client_compute_s": round(sum(host_compute_values), 6),
+			"peak_rss_mb": round(max(host_rss_values), 6) if host_rss_values else None,
+		},
+		"modeled_resource_metrics": {
+			"modeled_total_experiment_time_s": round(sum(modeled_phase_times), 6),
+			"modeled_total_energy_j": round(sum(modeled_energy_values), 6),
+			"legacy_total_energy_mj_deprecated": round(sum(energy_values), 2) if energy_values else None,
+		},
+		"dropout_metrics": dropout_metrics,
 		"phase_summary": phase_summary,
 	}
 
@@ -625,6 +729,35 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			break
 
 	performance_summary = summarize_fit_history(state.fit_history)
+	performance_summary.setdefault("host_metrics", {})["wall_clock_s"] = round(total_training_time_s, 3)
+	profile_assumptions = {
+		"resource_model_mode": str(state.config.get("resource_model_mode", RESOURCE_MODEL_MODE)),
+		"profile_assignment_source": state.config.get("profile_assignment_source"),
+		"profile_sampling_weights": state.config.get("profile_sampling_weights"),
+		"resolved_profile_assignment": [p.name for p in state.device_profiles],
+		"device_profile_summary": profile_summary(state.device_profiles),
+		"profiles": [p.to_dict() for p in state.device_profiles],
+	}
+	dropout_analytics = {
+		"dropout_seed": int(state.config.get("dropout_seed", state.config.get("random_state", 42))),
+		"dropout_phase": state.config.get("secagg_dropout_phase"),
+		"observed": performance_summary.get("dropout_metrics", {}),
+		"analytical": dropout_expectations(
+			[p.dropout_prob for p in state.device_profiles],
+			threshold=7,
+		),
+	}
+	concurrency_metadata = {
+		"backend": "ray",
+		"num_cpus_per_client": float(state.config.get("num_cpus_per_client", 1)),
+		"num_gpus_per_client": float(state.config.get("num_gpus_per_client", 0)),
+		"host_logical_cpus": os.cpu_count(),
+		"configured_client_resources": {
+			"num_cpus": float(state.config.get("num_cpus_per_client", 1)),
+			"num_gpus": float(state.config.get("num_gpus_per_client", 0)),
+		},
+		"profile_cpu_allocation_note": "Profiles affect modeled device behavior, not Ray CPU scheduling.",
+	}
 	final_metrics = state.centralized_history[-1] if state.centralized_history else None
 	comparison_summary = {
 		"aggregation_method": str(state.config.get("aggregation", "fedavg")).lower(),
@@ -651,13 +784,23 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"max_client_phase_ms": float(performance_summary["latency"]["max_client_phase_ms"]),
 		"max_straggler_delay_s": performance_summary["resources"]["max_straggler_delay_s"],
 		"total_energy_mj": performance_summary["resources"]["total_energy_mj"],
+		"modeled_total_energy_j": performance_summary["modeled_resource_metrics"]["modeled_total_energy_j"],
+		"modeled_total_experiment_time_s": performance_summary["modeled_resource_metrics"]["modeled_total_experiment_time_s"],
+		"resource_model_mode": str(state.config.get("resource_model_mode", RESOURCE_MODEL_MODE)),
 	}
+	if performance_summary["resources"]["total_energy_mj"] is not None:
+		comparison_summary["legacy_total_energy_mj_conversions"] = legacy_mj_conversions(
+			performance_summary["resources"]["total_energy_mj"]
+		)
 
 	run_log_path = Path(str(state.config["run_log_path"]))
 	run_log_path.parent.mkdir(parents=True, exist_ok=True)
+	mapping_path = run_log_path.with_name(f"{run_log_path.stem}_profile_mapping.json")
+	dropout_path = run_log_path.with_name(f"{run_log_path.stem}_dropout_realization.json")
 	log_payload = {
 		"timestamp": datetime.now().isoformat(timespec="seconds"),
 		"config": state.config,
+		"resource_model_mode": str(state.config.get("resource_model_mode", RESOURCE_MODEL_MODE)),
 		"prep_stats": state.prep_stats,
 		"num_classes": state.num_classes,
 		"label_order": [str(c) for c in state.label_encoder.classes_],
@@ -667,11 +810,19 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"fit_history": state.fit_history,
 		"performance_summary": performance_summary,
 		"comparison_summary": comparison_summary,
+		"host_metrics": performance_summary["host_metrics"],
+		"modeled_resource_metrics": performance_summary["modeled_resource_metrics"],
+		"profile_assumptions": profile_assumptions,
+		"communication_metrics": performance_summary["communication"],
+		"dropout_metrics": dropout_analytics,
+		"concurrency_metadata": concurrency_metadata,
 		"final_metrics": final_metrics,
 		"convergence_round": convergence_round,
 		"total_training_time_s": round(total_training_time_s, 3),
 	}
 	run_log_path.write_text(json.dumps(log_payload, indent=2), encoding="utf-8")
+	mapping_path.write_text(json.dumps(profile_assumptions, indent=2), encoding="utf-8")
+	dropout_path.write_text(json.dumps(dropout_analytics, indent=2), encoding="utf-8")
 
 	save_artifact(
 		state.config["artifact_path"],
@@ -694,5 +845,7 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"convergence_round": convergence_round,
 			"total_training_time_s": round(total_training_time_s, 3),
 			"run_log_path": str(run_log_path.resolve()),
+			"profile_mapping_path": str(mapping_path.resolve()),
+			"dropout_realization_path": str(dropout_path.resolve()),
 		},
 	)

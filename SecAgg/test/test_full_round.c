@@ -22,6 +22,8 @@
 #define N          10
 #define UPDATE_LEN 32
 
+static const uint8_t TEST_SESSION_ID[SECAGG_SESSION_ID_LEN] = {2};
+
 typedef struct {
     uint8_t sign_pk[SECAGG_SIGN_PK_LEN];
     uint8_t sign_sk[SECAGG_SIGN_SK_LEN];
@@ -145,11 +147,21 @@ static int run_round(
     round_client_t clients[N];
     memset(clients, 0, sizeof(clients));
 
-    uint32_t active_bits = (1u << N) - 1;
+    uint32_t active_bits = 0;
+    for (int i = 0; i < N; i++) {
+        int drop = 0;
+        for (int d = 0; d < n_dropped; d++) {
+            if (dropped_ids && dropped_ids[d] == i) {
+                drop = 1;
+                break;
+            }
+        }
+        if (!drop) active_bits |= (1u << i);
+    }
 
     /* 1) Init clients */
     for (int i = 0; i < N; i++) {
-        int rc = client_round_init(&clients[i].cr, i, N, UPDATE_LEN, rid,
+        int rc = client_round_init(&clients[i].cr, i, N, UPDATE_LEN, TEST_SESSION_ID, rid,
                                    ids[i].sign_pk, ids[i].sign_sk,
                                    ids[i].box_pk,  ids[i].box_sk);
         if (rc != SECAGG_OK) {
@@ -174,7 +186,13 @@ static int run_round(
     rc = build_and_distribute_shares(clients);
     if (rc != SECAGG_OK) return -1;
 
-    /* 5) Mask updates */
+    /* 5) Mask updates.
+     *
+     * The production Flower workflow computes secagg_active_bits from the
+     * clients selected for this logical round before masked updates are sent.
+     * Keep this native test aligned with that path: clients mask only against
+     * peers expected to upload in this round.
+     */
     for (int i = 0; i < N; i++) {
         memcpy(clients[i].masked, clients[i].update, UPDATE_LEN * sizeof(float));
         rc = client_round_mask_update(&clients[i].cr, clients[i].masked, active_bits);
@@ -186,7 +204,7 @@ static int run_round(
 
     /* 6) Init server and register client public keys */
     secagg_server_t srv;
-    rc = server_init(&srv, N, UPDATE_LEN, rid, srv_box_pk, srv_box_sk);
+    rc = server_init(&srv, N, UPDATE_LEN, TEST_SESSION_ID, rid, srv_box_pk, srv_box_sk);
     if (rc != SECAGG_OK) {
         printf("FAIL server_init %d\n", rc);
         return -1;
@@ -345,6 +363,30 @@ static int run_round(
     printf("Survivors=%d Dropped=%d | max_err=%.2e %s\n",
            srv.n_survivors, srv.n_dropped, max_err,
            max_err < 1e-4f ? "PASS" : "FAIL");
+    if (max_err >= 1e-4f) {
+        int first = -1;
+        for (int k = 0; k < UPDATE_LEN; k++) {
+            float e = fabsf(result[k] - expected[k]);
+            if (e >= 1e-4f) {
+                first = k;
+                break;
+            }
+        }
+        printf("FAIL detail: threshold=%d dropped=[", SECAGG_THRESHOLD);
+        for (int d = 0; d < srv.n_dropped; d++) {
+            printf("%s%d", d ? "," : "", srv.dropped_ids[d]);
+        }
+        printf("] survivors=[");
+        for (int si = 0; si < srv.n_survivors; si++) {
+            printf("%s%d", si ? "," : "", srv.survivor_ids[si]);
+        }
+        printf("] first_mismatch=%d", first);
+        if (first >= 0) {
+            printf(" expected=%.9f actual=%.9f residual=%.9f",
+                   expected[first], result[first], result[first] - expected[first]);
+        }
+        printf("\n");
+    }
 
     server_destroy(&srv);
     for (int i = 0; i < N; i++) client_round_destroy(&clients[i].cr);
@@ -364,7 +406,7 @@ static int test_spoofed_sender_rejected(client_identity_t ids[N]) {
     server_keygen_box(srv_box_pk, srv_box_sk);
 
     secagg_server_t srv;
-    server_init(&srv, N, UPDATE_LEN, rid, srv_box_pk, srv_box_sk);
+    server_init(&srv, N, UPDATE_LEN, TEST_SESSION_ID, rid, srv_box_pk, srv_box_sk);
 
     for (int i = 0; i < N; i++) {
         secagg_client_pubkey_t cpk = { .client_id = i };
@@ -381,9 +423,10 @@ static int test_spoofed_sender_rejected(client_identity_t ids[N]) {
     msg.sender_id     = 1; /* claims to be client 1 */
     msg.update_len    = UPDATE_LEN;
     msg.masked_update = fake_update;
+    memcpy(msg.session_id, TEST_SESSION_ID, SECAGG_SESSION_ID_LEN);
     memcpy(msg.round_id, rid, SECAGG_ROUND_ID_LEN);
 
-    size_t sb_cap = 1 + SECAGG_ROUND_ID_LEN + 4 + UPDATE_LEN * 4;
+    size_t sb_cap = 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + UPDATE_LEN * 4;
     uint8_t *sb = malloc(sb_cap);
     size_t sb_len = msg_masked_update_signable(&msg, sb, sb_cap);
 
@@ -410,7 +453,7 @@ static int test_tampered_update_rejected(client_identity_t ids[N]) {
     server_keygen_box(srv_box_pk, srv_box_sk);
 
     secagg_server_t srv;
-    server_init(&srv, N, UPDATE_LEN, rid, srv_box_pk, srv_box_sk);
+    server_init(&srv, N, UPDATE_LEN, TEST_SESSION_ID, rid, srv_box_pk, srv_box_sk);
 
     for (int i = 0; i < N; i++) {
         secagg_client_pubkey_t cpk = { .client_id = i };
@@ -420,7 +463,7 @@ static int test_tampered_update_rejected(client_identity_t ids[N]) {
     }
 
     secagg_client_round_t cr;
-    if (client_round_init(&cr, 0, N, UPDATE_LEN, rid,
+    if (client_round_init(&cr, 0, N, UPDATE_LEN, TEST_SESSION_ID, rid,
                           ids[0].sign_pk, ids[0].sign_sk,
                           ids[0].box_pk,  ids[0].box_sk) != SECAGG_OK) {
         printf("FAIL [tampered_update_rejected] init\n");
@@ -503,6 +546,12 @@ int main(void) {
 
     int rc = 0;
     rc |= run_round(ids, NULL, 0, "10 clients, 0 dropouts", 0);
+
+    int d1[] = {0};
+    rc |= run_round(ids, d1, 1, "10 clients, 1 dropout (sum of survivors)", 0);
+
+    int d2[] = {0, 4};
+    rc |= run_round(ids, d2, 2, "10 clients, 2 dropouts (sum of survivors)", 0);
 
     int d3[] = {0, 4, 7};
     rc |= run_round(ids, d3, 3, "10 clients, 3 dropouts (sum of survivors)", 0);

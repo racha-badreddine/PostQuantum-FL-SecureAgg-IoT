@@ -23,17 +23,19 @@ int server_init(
     secagg_server_t        *srv,
     int                     n_clients,
     size_t                  update_len,
+    const secagg_session_id_t session_id,
     const secagg_round_id_t round_id,
     const uint8_t           server_box_pk[SECAGG_BOX_PK_LEN],
     const uint8_t           server_box_sk[SECAGG_BOX_SK_LEN]
 ) {
-    if (!srv || !round_id || !server_box_pk || !server_box_sk) return SECAGG_ERR_PARAM;
+    if (!srv || !session_id || !round_id || !server_box_pk || !server_box_sk) return SECAGG_ERR_PARAM;
     if (n_clients <= 0 || n_clients > SECAGG_MAX_CLIENTS || update_len == 0)
         return SECAGG_ERR_PARAM;
 
     memset(srv, 0, sizeof(*srv));
     srv->n_clients  = n_clients;
     srv->update_len = update_len;
+    memcpy(srv->session_id,    session_id,    SECAGG_SESSION_ID_LEN);
     memcpy(srv->round_id,      round_id,      SECAGG_ROUND_ID_LEN);
     memcpy(srv->server_box_pk, server_box_pk, SECAGG_BOX_PK_LEN);
     memcpy(srv->server_box_sk, server_box_sk, SECAGG_BOX_SK_LEN);
@@ -98,11 +100,13 @@ int server_accept_masked_update(
     if (!srv || !msg || !msg->masked_update) return SECAGG_ERR_PARAM;
     if (msg->sender_id < 0 || msg->sender_id >= srv->n_clients) return SECAGG_ERR_PARAM;
 
+    if (memcmp(msg->session_id, srv->session_id, SECAGG_SESSION_ID_LEN) != 0)
+        return SECAGG_ERR_PARAM;
     if (memcmp(msg->round_id, srv->round_id, SECAGG_ROUND_ID_LEN) != 0)
         return SECAGG_ERR_PARAM;
     if ((size_t)msg->update_len != srv->update_len) return SECAGG_ERR_PARAM;
 
-    size_t sb_cap = 1 + SECAGG_ROUND_ID_LEN + 4 + srv->update_len * 4;
+    size_t sb_cap = 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + srv->update_len * 4;
     uint8_t *sb = malloc(sb_cap);
     if (!sb) return SECAGG_ERR_MEMORY;
 
@@ -171,6 +175,26 @@ static shamir_share_t *decrypt_and_copy_share(
     return share;
 }
 
+static int append_unique_share_by_x(
+    shamir_share_t **shares,
+    int *share_count,
+    shamir_share_t *share
+) {
+    if (!shares || !share_count || !share) return SECAGG_ERR_PARAM;
+    for (int i = 0; i < *share_count; i++) {
+        if (shares[i] && shares[i]->x == share->x) {
+            shamir_share_free(share);
+            return SECAGG_ERR_STATE;
+        }
+    }
+    if (*share_count >= SECAGG_MAX_CLIENTS) {
+        shamir_share_free(share);
+        return SECAGG_ERR_PARAM;
+    }
+    shares[(*share_count)++] = share;
+    return SECAGG_OK;
+}
+
 /* ── Accept self reveal ────────────────────────────────────────── */
 
 int server_accept_self_reveal(
@@ -183,12 +207,14 @@ int server_accept_self_reveal(
     int target = msg->target_id;
     if (sender < 0 || sender >= srv->n_clients) return SECAGG_ERR_PARAM;
     if (target < 0 || target >= srv->n_clients) return SECAGG_ERR_PARAM;
+    if (memcmp(msg->session_id, srv->session_id, SECAGG_SESSION_ID_LEN) != 0)
+        return SECAGG_ERR_PARAM;
     if (memcmp(msg->round_id, srv->round_id, SECAGG_ROUND_ID_LEN) != 0)
         return SECAGG_ERR_PARAM;
 
     if (srv->clients[target].role == CLIENT_DROPPED) return SECAGG_ERR_INVARIANT;
 
-    size_t sb_cap = 1 + SECAGG_ROUND_ID_LEN + 4 + 4
+    size_t sb_cap = 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + 4
                   + 4 + msg->enc_share.kem_ciphertext_len
                   + SECAGG_BOX_NONCE_LEN
                   + 4 + msg->enc_share.ciphertext_len;
@@ -208,12 +234,7 @@ int server_accept_self_reveal(
     if (!share) return SECAGG_ERR_CRYPTO;
 
     server_client_state_t *tc = &srv->clients[target];
-    if (tc->self_share_count >= SECAGG_MAX_CLIENTS) {
-        shamir_share_free(share);
-        return SECAGG_ERR_PARAM;
-    }
-    tc->self_shares[tc->self_share_count++] = share;
-    return SECAGG_OK;
+    return append_unique_share_by_x(tc->self_shares, &tc->self_share_count, share);
 }
 
 /* ── Accept recovery reveal ────────────────────────────────────── */
@@ -228,12 +249,14 @@ int server_accept_recovery_reveal(
     int dropped = msg->dropped_client_id;
     if (sender  < 0 || sender  >= srv->n_clients) return SECAGG_ERR_PARAM;
     if (dropped < 0 || dropped >= srv->n_clients) return SECAGG_ERR_PARAM;
+    if (memcmp(msg->session_id, srv->session_id, SECAGG_SESSION_ID_LEN) != 0)
+        return SECAGG_ERR_PARAM;
     if (memcmp(msg->round_id, srv->round_id, SECAGG_ROUND_ID_LEN) != 0)
         return SECAGG_ERR_PARAM;
 
     if (srv->clients[dropped].role == CLIENT_SURVIVOR) return SECAGG_ERR_INVARIANT;
 
-    size_t sb_cap = 1 + SECAGG_ROUND_ID_LEN + 4 + 4
+    size_t sb_cap = 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + 4
                   + 4 + msg->enc_share.kem_ciphertext_len
                   + SECAGG_BOX_NONCE_LEN
                   + 4 + msg->enc_share.ciphertext_len;
@@ -253,12 +276,7 @@ int server_accept_recovery_reveal(
     if (!share) return SECAGG_ERR_CRYPTO;
 
     server_client_state_t *dc = &srv->clients[dropped];
-    if (dc->rec_share_count >= SECAGG_MAX_CLIENTS) {
-        shamir_share_free(share);
-        return SECAGG_ERR_PARAM;
-    }
-    dc->rec_shares[dc->rec_share_count++] = share;
-    return SECAGG_OK;
+    return append_unique_share_by_x(dc->rec_shares, &dc->rec_share_count, share);
 }
 
 /* ── Recover aggregate ─────────────────────────────────────────── */

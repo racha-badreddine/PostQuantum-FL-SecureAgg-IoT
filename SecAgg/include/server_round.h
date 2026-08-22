@@ -28,6 +28,7 @@ typedef struct {
     int    dropped_ids[SECAGG_MAX_CLIENTS];
     size_t update_len;
 
+    secagg_session_id_t session_id;
     secagg_round_id_t round_id;
 
     /* Registered client public keys */
@@ -49,6 +50,7 @@ int server_init(
     secagg_server_t        *srv,
     int                     n_clients,
     size_t                  update_len,
+    const secagg_session_id_t session_id,
     const secagg_round_id_t round_id,
     const uint8_t           server_box_pk[SECAGG_BOX_PK_LEN],
     const uint8_t           server_box_sk[SECAGG_BOX_SK_LEN]

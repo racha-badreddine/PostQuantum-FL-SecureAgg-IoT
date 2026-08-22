@@ -15,6 +15,7 @@ from src.aggregation.fedprox import FedProxAggregator
 from src.aggregation.scaffold import ScaffoldAggregator
 from src.aggregation.secagg_aggregator import SecAggAggregator
 from src.flower_runtime import _dropout_applies_in_phase, _round_availability
+from src.resource_model import synchronous_phase_time_s
 
 
 def build_aggregator(cfg: dict[str, Any], state: shared.PreparedState | None = None) -> Aggregator:
@@ -77,6 +78,17 @@ class AggregatingFedAvg(FedAvg):
       (e.g. SCAFFOLD delta_c from client metrics).
     """
 
+    _SECAGG_MODEL_PHASES = {"masked_fit"}
+
+    @staticmethod
+    def _empty_parameters_like(parameters: Parameters) -> Parameters:
+        tensor_type = parameters.tensor_type if isinstance(parameters.tensor_type, str) else "numpy.ndarray"
+        return Parameters(tensors=[], tensor_type=tensor_type or "numpy.ndarray")
+
+    @classmethod
+    def _phase_transports_model(cls, phase: str) -> bool:
+        return str(phase).strip().lower() in cls._SECAGG_MODEL_PHASES
+
     def __init__(self, aggregator: Aggregator, state: shared.PreparedState, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.aggregator = aggregator
@@ -91,6 +103,15 @@ class AggregatingFedAvg(FedAvg):
             return
         print(message, flush=True)
 
+    def _proxy_key(self, proxy: ClientProxy) -> int:
+        proxy_cid = getattr(proxy, "cid", None)
+        if proxy_cid is not None:
+            try:
+                return int(proxy_cid)
+            except (TypeError, ValueError):
+                pass
+        return int(getattr(proxy, "node_id", 0))
+
     def _active_client_ids_for_round(self, logical_round: int, phase_name: str) -> list[int]:
         cfg = self._state.config
         if not _dropout_applies_in_phase(cfg, phase_name):
@@ -98,11 +119,11 @@ class AggregatingFedAvg(FedAvg):
         active: list[int] = []
         for cid, profile in enumerate(self._state.device_profiles):
             if _round_availability(
-                client_id=cid,
-                logical_round=int(logical_round),
-                random_state=int(cfg.get("random_state", 42)),
-                dropout_prob=float(profile.dropout_prob),
-            ):
+				client_id=cid,
+				logical_round=int(logical_round),
+				random_state=int(cfg.get("dropout_seed", cfg.get("random_state", 42))),
+				dropout_prob=float(profile.dropout_prob),
+			):
                 active.append(cid)
         return active
 
@@ -136,7 +157,15 @@ class AggregatingFedAvg(FedAvg):
         )
         result = []
         for proxy, fit_ins in fit_pairs:
-            client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
+            client_key = self._proxy_key(proxy)
+            if isinstance(self.aggregator, SecAggAggregator):
+                client_id = (
+                    self.aggregator._logical_client_id(client_key)
+                    if client_key in self.aggregator._proxy_client_map
+                    else client_key
+                )
+            else:
+                client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
             extra = {
                 "server_round": int(server_round),
                 "logical_round": int(logical_round),
@@ -144,7 +173,10 @@ class AggregatingFedAvg(FedAvg):
             }
             if extra:
                 merged = {**fit_ins.config, **extra}
-                fit_ins = FitIns(fit_ins.parameters, merged)
+                fit_parameters = fit_ins.parameters
+                if isinstance(self.aggregator, SecAggAggregator) and not self._phase_transports_model(phase_name):
+                    fit_parameters = self._empty_parameters_like(parameters)
+                fit_ins = FitIns(fit_parameters, merged)
             self._log_server_event(
                 f"[dispatch] server_round={server_round:03d} logical_round={logical_round:03d} "
                 f"phase={phase_name} -> client={client_id:02d}"
@@ -196,21 +228,29 @@ class AggregatingFedAvg(FedAvg):
 
         # Let each aggregator inspect per-client metrics before aggregating
         for proxy, fit_res in results:
-            client_id = _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
+            client_id = (
+                self._proxy_key(proxy)
+                if isinstance(self.aggregator, SecAggAggregator)
+                else _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
+            )
             self.aggregator.process_fit_result(client_id, fit_res.metrics)
 
+        secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
         updates = [parameters_to_ndarrays(fit_res.parameters) for _, fit_res in results]
         weights = [int(fit_res.num_examples) for _, fit_res in results]
         client_ids = [
-            _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))
-            for proxy, _ in results
+            int(fit_res.metrics.get("client_id", _resolve_proxy_id(proxy, int(self._state.config["num_clients"]))))
+            for proxy, fit_res in results
         ]
 
-        # Communication cost: bytes of model parameters exchanged this round
-        # (uplink from clients + downlink to clients, both directions same size)
-        param_bytes = sum(arr.nbytes for arr in updates[0]) if updates else 0
-        model_comm_cost_bytes = param_bytes * len(updates) * 2
-        secagg_phase = self.aggregator.phase_name(server_round) if isinstance(self.aggregator, SecAggAggregator) else "train"
+        model_downlink_bytes = 0
+        model_uplink_bytes = 0
+        if not isinstance(self.aggregator, SecAggAggregator) or self._phase_transports_model(secagg_phase):
+            outbound_params = parameters_to_ndarrays(self._latest_parameters) if self._latest_parameters is not None else []
+            outbound_param_bytes = sum(arr.nbytes for arr in outbound_params)
+            model_downlink_bytes = outbound_param_bytes * len(sampled_results)
+            model_uplink_bytes = sum(sum(arr.nbytes for arr in client_update) for client_update in updates)
+        model_comm_cost_bytes = model_downlink_bytes + model_uplink_bytes
         secagg_control_up_bytes = int(
             sum(float(fit_res.metrics.get("secagg_control_uplink_bytes", 0.0)) for _, fit_res in results)
         )
@@ -271,23 +311,60 @@ class AggregatingFedAvg(FedAvg):
 
         # Per-client resource metrics collected from fit results
         client_delays = [
-            float(fit_res.metrics["simulated_total_delay_s"])
+            float(fit_res.metrics.get("modeled_phase_time_s", fit_res.metrics.get("simulated_total_delay_s")))
             for _, fit_res in results
-            if "simulated_total_delay_s" in fit_res.metrics
+            if "modeled_phase_time_s" in fit_res.metrics or "simulated_total_delay_s" in fit_res.metrics
         ]
         client_energies = [
             float(fit_res.metrics["energy_mj"])
             for _, fit_res in results
             if "energy_mj" in fit_res.metrics
         ]
+        client_modeled_energies_j = [
+            float(fit_res.metrics["modeled_total_energy_j"])
+            for _, fit_res in results
+            if "modeled_total_energy_j" in fit_res.metrics
+        ]
+        host_compute_values = [
+            float(fit_res.metrics.get("host_phase_compute_s", 0.0) or 0.0)
+            for _, fit_res in results
+        ]
+        host_rss_after_values = [
+            float(fit_res.metrics["host_rss_after_mb"])
+            for _, fit_res in results
+            if "host_rss_after_mb" in fit_res.metrics
+        ]
+        host_peak_rss_values = [
+            float(fit_res.metrics["host_peak_rss_mb"])
+            for _, fit_res in results
+            if "host_peak_rss_mb" in fit_res.metrics
+        ]
         straggler_delay_s = max(client_delays) if client_delays else None
+        modeled_phase_time_s = synchronous_phase_time_s(client_delays) if client_delays else None
         total_energy_mj = sum(client_energies) if client_energies else None
+        modeled_phase_total_energy_j = sum(client_modeled_energies_j) if client_modeled_energies_j else None
 
-        _skip = {"best_val_loss", "simulated_total_delay_s", "simulated_compute_s",
-                 "simulated_upload_s", "energy_mj", "effective_batch_size", "device_profile"}
+        _skip = {
+            "best_val_loss", "simulated_total_delay_s", "simulated_compute_s",
+            "simulated_upload_s", "energy_mj", "effective_batch_size", "device_profile",
+            "modeled_compute_time_s", "modeled_upload_time_s", "modeled_download_time_s",
+            "modeled_phase_time_s", "modeled_round_time_s", "modeled_total_energy_j",
+            "modeled_compute_energy_j", "modeled_tx_energy_j", "modeled_rx_energy_j",
+            "host_local_training_compute_s", "host_secagg_compute_s", "host_mask_compute_s",
+            "host_serialization_s", "host_phase_compute_s", "host_rss_before_mb",
+            "host_rss_after_mb", "host_peak_rss_mb", "resource_model_mode", "resource_phase",
+            "modeled_compute_reference_source", "modeled_phase_compute_reference_s",
+            "device_profile_name", "relative_compute_speed", "nominal_ram_mb",
+            "nominal_uplink_kbps", "nominal_downlink_kbps", "downlink_assumed_symmetric",
+            "modeled_batch_cap", "memory_feasible", "memory_feasibility_basis",
+            "memory_feasibility_compared_mb", "model_parameter_bytes", "gradient_bytes",
+            "optimizer_state_bytes", "tensor_storage_estimate_mb", "uplink_bytes",
+            "downlink_bytes", "legacy_single_power_model",
+        }
         self._state.fit_history.append(
             {
                 "round": server_round,
+                "logical_round": logical_round,
                 "num_clients": len(results),
                 "num_sampled_clients": len(sampled_results),
                 "num_dropped_clients": dropped_results,
@@ -297,12 +374,23 @@ class AggregatingFedAvg(FedAvg):
                 "secagg_client_phase_ms": round(secagg_client_phase_ms, 3) if isinstance(self.aggregator, SecAggAggregator) else None,
                 "communication_cost_bytes": comm_cost_bytes,
                 "model_communication_bytes": model_comm_cost_bytes,
+                "model_uplink_bytes": model_uplink_bytes,
+                "model_downlink_bytes": model_downlink_bytes,
+                "uplink_bytes": model_uplink_bytes + secagg_control_up_bytes + secagg_state_up_bytes,
+                "downlink_bytes": model_downlink_bytes + secagg_control_down_bytes + secagg_state_down_bytes,
+                "secagg_protocol_uplink_bytes": secagg_control_up_bytes,
+                "secagg_protocol_downlink_bytes": secagg_control_down_bytes,
                 "secagg_control_uplink_bytes": secagg_control_up_bytes,
                 "secagg_control_downlink_bytes": secagg_control_down_bytes,
                 "secagg_state_uplink_bytes": secagg_state_up_bytes,
                 "secagg_state_downlink_bytes": secagg_state_down_bytes,
                 "straggler_delay_s": round(straggler_delay_s, 4) if straggler_delay_s is not None else None,
                 "total_energy_mj": round(total_energy_mj, 2) if total_energy_mj is not None else None,
+                "modeled_phase_time_s": round(modeled_phase_time_s, 6) if modeled_phase_time_s is not None else None,
+                "modeled_phase_total_energy_j": round(modeled_phase_total_energy_j, 6) if modeled_phase_total_energy_j is not None else None,
+                "host_phase_compute_s": round(sum(host_compute_values), 6) if host_compute_values else 0.0,
+                "host_rss_after_mb": round(max(host_rss_after_values), 6) if host_rss_after_values else None,
+                "host_peak_rss_mb": round(max(host_peak_rss_values), 6) if host_peak_rss_values else None,
                 "train_loss": metrics_aggregated.get("best_val_loss"),
                 **phase_stats,
                 **{k: v for k, v in metrics_aggregated.items() if k not in _skip},
@@ -380,10 +468,19 @@ def _resolve_proxy_id(proxy: ClientProxy, num_clients: int | None = None) -> int
     proxy_cid = getattr(proxy, "cid", None)
     if proxy_cid is not None:
         try:
-            return int(proxy_cid)
+            cid = int(proxy_cid)
+            if num_clients is not None:
+                if int(num_clients) <= 0:
+                    raise ValueError("num_clients must be > 0")
+                return cid % int(num_clients)
+            return cid
         except (TypeError, ValueError):
             pass
     node_id = int(getattr(proxy, "node_id", 0))
+    if num_clients is not None:
+        if int(num_clients) <= 0:
+            raise ValueError("num_clients must be > 0")
+        return node_id % int(num_clients)
     return node_id
 
 
