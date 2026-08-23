@@ -805,6 +805,37 @@ class TorchFlowerClient(fl.client.NumPyClient):
 
         # ── Resource simulation metrics ───────────────────────────────────
         updated_params = get_model_parameters(self.model)
+        if str(self.config.get("aggregation", "")).lower() == "flower_secagg":
+            max_weight = float(config.get("flower_secagg_max_weight", self.config.get("flower_secagg_max_weight", 1000.0)))
+            clipping_range = float(config.get("flower_secagg_clipping_range", self.config.get("flower_secagg_clipping_range", 8.0)))
+            num_examples = int(len(y_fit))
+            ratio = float(num_examples / max(max_weight, 1e-12))
+            total_elems = int(sum(arr.size for arr in updated_params))
+            if total_elems > 0:
+                mins = [float(np.min(arr)) for arr in updated_params if arr.size]
+                maxs = [float(np.max(arr)) for arr in updated_params if arr.size]
+                max_abs = max(float(np.max(np.abs(arr))) for arr in updated_params if arr.size)
+                weighted_outside = sum(
+                    int(np.count_nonzero(np.abs(arr * ratio) > clipping_range))
+                    for arr in updated_params
+                )
+                raw_outside = sum(
+                    int(np.count_nonzero(np.abs(arr) > clipping_range))
+                    for arr in updated_params
+                )
+                extra_metrics.update(
+                    {
+                        "flower_secagg_num_examples": float(num_examples),
+                        "flower_secagg_max_weight": float(max_weight),
+                        "flower_secagg_weight_ratio": float(ratio),
+                        "flower_secagg_param_min": float(min(mins)),
+                        "flower_secagg_param_max": float(max(maxs)),
+                        "flower_secagg_param_max_abs": float(max_abs),
+                        "flower_secagg_weighted_outside_clip_fraction": float(weighted_outside / total_elems),
+                        "flower_secagg_raw_outside_clip_fraction": float(raw_outside / total_elems),
+                        "flower_secagg_clipped_element_fraction": float(weighted_outside / total_elems),
+                    }
+                )
         resource_metrics: dict[str, Any] = {}
         if heterogeneity_on and self.profile is not None:
             resource_metrics = self._resource_metric_bundle(

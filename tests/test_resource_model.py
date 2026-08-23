@@ -49,6 +49,7 @@ def test_paper_method_configs_share_fixed_profile_assignment() -> None:
         "app_config_fedmedian.json",
         "app_config_scaffold.json",
         "app_config_secagg.json",
+        "app_config_flower_secagg.json",
     ]
     for name in config_names:
         cfg = json.loads((config_dir / name).read_text(encoding="utf-8"))

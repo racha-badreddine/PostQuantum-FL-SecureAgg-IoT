@@ -7,8 +7,12 @@
 #include "pq_config.h"
 
 #define SECAGG_MAX_CLIENTS         10
+#ifndef SECAGG_THRESHOLD
 #define SECAGG_THRESHOLD            7
-#define SECAGG_MAX_DROPOUTS         3
+#endif
+#ifndef SECAGG_MAX_DROPOUTS
+#define SECAGG_MAX_DROPOUTS        (SECAGG_MAX_CLIENTS - SECAGG_THRESHOLD)
+#endif
 #define SECAGG_SEED_LEN            32
 #define SECAGG_SHARED_SECRET_LEN   32
 #define SECAGG_ROUND_ID_LEN        16

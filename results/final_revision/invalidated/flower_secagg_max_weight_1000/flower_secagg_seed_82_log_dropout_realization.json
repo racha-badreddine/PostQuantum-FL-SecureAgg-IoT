@@ -1,0 +1,9 @@
+{
+  "dropout_seed": 82,
+  "dropout_phase": "full_round",
+  "observed": {},
+  "analytical": {
+    "expected_active_clients": 7.9,
+    "abort_probability": 0.13449717760000007
+  }
+}

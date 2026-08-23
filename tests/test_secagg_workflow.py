@@ -588,3 +588,196 @@ def test_failed_kem_refresh_rolls_back_and_next_round_aggregates_correctly() -> 
     assert saw_failed_refresh_round
     assert saw_post_rollback_success
     assert checked_discard_sync == set(survivors)
+
+
+def test_aborted_workflow_reveal_without_active_server_state_does_not_raise() -> None:
+    agg = SecAggAggregator(
+        n_clients=10,
+        workflow_mode=True,
+        refresh_interval=10,
+        collect_keys_once=True,
+        num_logical_rounds=2,
+    )
+
+    reveal_round = 5
+    agg.mark_phase_aborted(reveal_round, [])
+
+    result = agg.aggregate([], _context([], reveal_round))
+
+    assert result is None
+    stats = agg.phase_stats("collect_reveals", 0)
+    assert stats["secagg_protocol_aborted"] is True
+    assert stats["secagg_survivor_count"] == 0
+
+
+@pytest.mark.skipif(not is_available(), reason="PQSecAgg C library not built")
+def test_initial_kem_bootstrap_failure_retries_next_non_scheduled_round() -> None:
+    n_clients = 8
+    update_len = 5
+    setup_clients = list(range(n_clients))
+    round_survivors = {1: list(range(6)), 2: list(range(7)), 3: list(range(7))}
+    all_client_counts = [10, 20, 30, 40, 50, 60, 70, 80]
+    total_count = sum(all_client_counts)
+
+    agg = SecAggAggregator(
+        n_clients=n_clients,
+        client_example_counts=all_client_counts,
+        workflow_mode=True,
+        refresh_interval=10,
+        collect_keys_once=True,
+        num_logical_rounds=3,
+    )
+    for logical_round, survivors in round_survivors.items():
+        agg.set_round_active_clients(logical_round, survivors)
+
+    client_states: dict[int, SecAggClientState] = {}
+    plain_updates = {
+        logical_round: {
+            cid: [np.arange(update_len, dtype=np.float32) + (logical_round * 10 + cid)]
+            for cid in survivors
+        }
+        for logical_round, survivors in round_survivors.items()
+    }
+    expected_round2 = sum(
+        plain_updates[2][cid][0] * (all_client_counts[cid] / total_count)
+        for cid in round_survivors[2]
+    )
+    expected_round3 = sum(
+        plain_updates[3][cid][0] * (all_client_counts[cid] / total_count)
+        for cid in round_survivors[3]
+    )
+
+    saw_round1_abort = False
+    saw_round2_forced_kem = False
+    saw_round2_success = False
+    saw_round3_success = False
+    round3_phases: list[str] = []
+
+    server_round = 1
+    while True:
+        logical_round = agg.logical_round(server_round)
+        if logical_round > 3:
+            break
+        phase = agg.phase_name(server_round)
+        if logical_round == 3:
+            round3_phases.append(phase)
+        clients = setup_clients if phase in {"collect_keys", "collect_kems", "collect_shares"} else round_survivors[logical_round]
+        metrics_by_client: dict[int, dict] = {}
+        phase_updates: list[list[np.ndarray]] = []
+
+        if logical_round == 2 and phase == "collect_kems":
+            assert bool(agg.get_fit_config(clients[0], server_round)["secagg_refresh_round"]) is True
+            assert bool(agg.get_fit_config(clients[0], server_round)["secagg_bootstrap_refresh_round"]) is True
+            saw_round2_forced_kem = True
+
+        for cid in clients:
+            cfg = agg.get_fit_config(client_id=cid, server_round=server_round)
+            if bool(cfg.get("secagg_skip", False)):
+                continue
+
+            if phase == "collect_keys":
+                state = SecAggClientState(
+                    client_id=cid,
+                    n_clients=n_clients,
+                    update_len=update_len,
+                    round_id=bytes(cfg["secagg_round_id"]),
+                    session_id=bytes(cfg["secagg_session_id"]),
+                )
+                client_states[cid] = state
+                sign_pk, box_pk = state.get_public_keys()
+                metrics = {"client_id": float(cid), "secagg_sign_pk": sign_pk, "secagg_box_pk": box_pk}
+            elif phase == "collect_kems":
+                state = client_states[cid]
+                if bool(cfg.get("secagg_refresh_round", False)):
+                    state.prepare_next_round(bytes(cfg["secagg_round_id"]))
+                for peer_id, payload in decode_indexed_blobs(cfg["secagg_peer_public_keys"]):
+                    sign_pk, box_pk = payload[:1952], payload[1952:]
+                    state.register_peer_keys(peer_id, sign_pk, box_pk)
+                peer_kems = []
+                peer_ids = []
+                for peer_id, _payload in decode_indexed_blobs(cfg["secagg_peer_public_keys"]):
+                    peer_ids.append(int(peer_id))
+                    if int(peer_id) > cid:
+                        peer_kems.append((peer_id, state.make_peer_kem_envelope(peer_id)))
+                metrics = {
+                    "client_id": float(cid),
+                    "secagg_peer_kems": encode_indexed_blobs(peer_kems),
+                    "secagg_peer_ids": encode_int_list(sorted(peer_ids)),
+                }
+                client_states[cid] = state
+            elif phase == "collect_shares":
+                state = client_states[cid]
+                state.prepare_next_round(bytes(cfg["secagg_round_id"]))
+                for peer_id, kem_ct in decode_indexed_blobs(cfg.get("secagg_inbound_peer_kems", b"")):
+                    state.accept_peer_kem_envelope(peer_id, kem_ct)
+                state.build_shares()
+                share_targets = sorted(pid for pid in decode_int_list(cfg["secagg_peer_ids"]) if int(pid) != int(cid))
+                metrics = {
+                    "client_id": float(cid),
+                    "secagg_self_shares": encode_indexed_blobs(
+                        [(target_id, state.export_self_share(target_id)) for target_id in share_targets]
+                    ),
+                    "secagg_recovery_shares": encode_indexed_blobs(
+                        [(target_id, state.export_recovery_share(target_id)) for target_id in share_targets]
+                    ),
+                }
+                client_states[cid] = state
+            elif phase == "masked_fit":
+                state = client_states[cid]
+                for owner_id, share_data in decode_indexed_blobs(cfg["secagg_inbound_self_shares"]):
+                    state.install_self_share(owner_id, share_data)
+                for owner_id, share_data in decode_indexed_blobs(cfg["secagg_inbound_recovery_shares"]):
+                    state.install_recovery_share(owner_id, share_data)
+                scaled = [plain_updates[logical_round][cid][0] * float(cfg["secagg_weight_scale"])]
+                flat, shapes = _flatten(scaled)
+                phase_updates.append(_unflatten(state.mask_update(flat.copy(), int(cfg["secagg_active_bits"])), shapes))
+                metrics = {"client_id": float(cid)}
+                client_states[cid] = state
+            else:
+                state = client_states[cid]
+                peer_ids = {int(pid) for pid in decode_int_list(cfg["secagg_peer_ids"])}
+                server_box_pk = bytes(cfg["secagg_server_box_pk"])
+                self_reveals = [
+                    (target_id, state.make_self_reveal_envelope(target_id, server_box_pk))
+                    for target_id in decode_int_list(cfg["secagg_self_reveal_targets"])
+                    if int(target_id) == cid or int(target_id) in peer_ids
+                ]
+                recovery_reveals = [
+                    (target_id, state.make_recovery_reveal_envelope(target_id, server_box_pk))
+                    for target_id in decode_int_list(cfg["secagg_recovery_reveal_targets"])
+                    if int(target_id) == cid or int(target_id) in peer_ids
+                ]
+                metrics = {
+                    "client_id": float(cid),
+                    "secagg_self_reveals": encode_indexed_blobs(self_reveals),
+                    "secagg_recovery_reveals": encode_indexed_blobs(recovery_reveals),
+                }
+
+            metrics_by_client[cid] = metrics
+
+        for cid, metrics in metrics_by_client.items():
+            agg.process_fit_result(cid, metrics)
+
+        result = agg.aggregate(phase_updates, _context(clients, server_round))
+
+        if phase == "collect_reveals" and logical_round == 1:
+            assert result is None
+            assert agg.phase_stats(phase, len(clients))["secagg_protocol_aborted"] is True
+            assert agg._kem_base_state_established is False
+            saw_round1_abort = True
+        if phase == "collect_reveals" and logical_round == 2:
+            assert result is not None
+            np.testing.assert_allclose(result[0], expected_round2, rtol=1e-4, atol=1e-4)
+            assert agg._kem_base_state_established is True
+            saw_round2_success = True
+        if phase == "collect_reveals" and logical_round == 3:
+            assert result is not None
+            np.testing.assert_allclose(result[0], expected_round3, rtol=1e-4, atol=1e-4)
+            saw_round3_success = True
+        server_round += 1
+
+    assert saw_round1_abort
+    assert saw_round2_forced_kem
+    assert saw_round2_success
+    assert round3_phases == ["collect_shares", "masked_fit", "collect_reveals"]
+    assert saw_round3_success

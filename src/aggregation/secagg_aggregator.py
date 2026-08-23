@@ -161,6 +161,7 @@ class SecAggAggregator(Aggregator):
         self._collect_kems_each_round = bool(collect_kems_each_round)
         self._num_logical_rounds = int(num_logical_rounds) if num_logical_rounds is not None else None
         self._client_example_counts = client_example_counts or [1] * n_clients
+        self._threshold = 7
         self._phase_public_keys: dict[int, tuple[bytes, bytes]] = {}
         self._phase_peer_kems: dict[int, list[tuple[int, bytes]]] = {}
         self._phase_self_shares: dict[int, list[tuple[int, bytes]]] = {}
@@ -175,10 +176,13 @@ class SecAggAggregator(Aggregator):
         self._active_survivors: list[int] = []
         self._active_dropouts: list[int] = []
         self._active_round_aborted = False
+        self._aborted_logical_rounds: set[int] = set()
         self._phase_key_reuse_count = 0
         self._last_phase_stats: dict[str, Any] = {}
         self._last_committed_refresh_round = 0
         self._last_discarded_refresh_round = 0
+        self._kem_base_state_established = False
+        self._bootstrap_retry_rounds: set[int] = set()
         self._server_auth_pk: bytes | None = None
         self._server_auth_sk: bytes | None = None
         self._session_id = os.urandom(32)
@@ -326,6 +330,15 @@ class SecAggAggregator(Aggregator):
             return True
         if self._collect_kems_each_round:
             return True
+        if int(logical_round) in self._bootstrap_retry_rounds:
+            return True
+        return ((int(logical_round) - 1) % self._refresh_interval) == 0
+
+    def _is_scheduled_kem_refresh_round(self, logical_round: int) -> bool:
+        if self._collect_keys_each_round:
+            return True
+        if self._collect_kems_each_round:
+            return True
         return ((int(logical_round) - 1) % self._refresh_interval) == 0
 
     def _is_refresh_round(self, logical_round: int) -> bool:
@@ -382,6 +395,13 @@ class SecAggAggregator(Aggregator):
     def set_round_active_clients(self, logical_round: int, client_ids: list[int]) -> None:
         self._round_active_clients[int(logical_round)] = sorted(self._norm_client_id(cid) for cid in client_ids)
 
+    def mark_phase_aborted(self, server_round: int, survivors: list[int] | None = None) -> None:
+        if not self._workflow_mode:
+            return
+        logical_round = self.logical_round(server_round)
+        survivor_ids = sorted(self._norm_client_id(cid) for cid in (survivors or []))
+        self._mark_logical_round_aborted(logical_round, survivor_ids)
+
     def is_training_round(self, server_round: int) -> bool:
         if server_round <= 0:
             return False
@@ -422,6 +442,9 @@ class SecAggAggregator(Aggregator):
             "secagg_session_id": self._session_id,
             "secagg_round_id": _round_id(logical_round),
             "secagg_refresh_round": self._is_refresh_round(logical_round),
+            "secagg_scheduled_refresh_round": self._is_scheduled_kem_refresh_round(logical_round),
+            "secagg_bootstrap_refresh_round": self._is_refresh_round(logical_round)
+            and not self._is_scheduled_kem_refresh_round(logical_round),
             "secagg_refresh_interval": self._refresh_interval,
             "secagg_commit_refresh_round": self._last_committed_refresh_round,
             "secagg_discard_refresh_round": self._last_discarded_refresh_round,
@@ -440,6 +463,13 @@ class SecAggAggregator(Aggregator):
             if participant_entries:
                 cfg["secagg_participant_set_hash"] = _hash_participant_directory(participant_entries, self._session_id)
         if phase == "collect_reveals" and client_id not in self._active_survivors:
+            cfg["secagg_skip"] = True
+            self._attach_server_control_signature(client_id, cfg)
+            return cfg
+        if (
+            logical_round in self._aborted_logical_rounds
+            and phase in {"masked_fit", "collect_reveals"}
+        ):
             cfg["secagg_skip"] = True
             self._attach_server_control_signature(client_id, cfg)
             return cfg
@@ -582,6 +612,7 @@ class SecAggAggregator(Aggregator):
         """
         if self._workflow_mode:
             phase = self._phase_name(context.server_round)
+            logical_round = self.logical_round(context.server_round)
             if phase in {"collect_keys", "collect_kems", "collect_shares"}:
                 self._last_phase_stats = {
                     "secagg_active_clients": len(context.client_ids),
@@ -648,6 +679,17 @@ class SecAggAggregator(Aggregator):
         updates: list[list[np.ndarray]],
         context: AggregationContext,
     ) -> list[np.ndarray] | None:
+        logical_round = self.logical_round(context.server_round)
+        if (
+            logical_round in self._aborted_logical_rounds
+            or not updates
+            or not updates[0]
+        ):
+            self._mark_logical_round_aborted(
+                logical_round,
+                [self._logical_client_id(cid) for cid in context.client_ids],
+            )
+            return None
         if not self._lib_ok or self._SecAggServerState is None:
             return self._fallback.aggregate(updates, context)
 
@@ -682,7 +724,6 @@ class SecAggAggregator(Aggregator):
                 "secagg_reused_keys": self._phase_key_reuse_count,
                 "secagg_protocol_aborted": True,
             }
-            logical_round = self.logical_round(context.server_round)
             print(
                 f"[PQSecAgg] logical_round {logical_round}: "
                 f"finalize_round failed ({exc}) - keeping previous global model for this round.",
@@ -709,7 +750,8 @@ class SecAggAggregator(Aggregator):
         updates: list[list[np.ndarray]],
         context: AggregationContext,
     ) -> list[np.ndarray]:
-        if self._active_round_aborted:
+        logical_round = self.logical_round(context.server_round)
+        if self._active_round_aborted or logical_round in self._aborted_logical_rounds:
             self._last_phase_stats = {
                 "secagg_active_clients": len(self._active_survivors),
                 "secagg_survivor_count": len(self._active_survivors),
@@ -717,9 +759,13 @@ class SecAggAggregator(Aggregator):
                 "secagg_reused_keys": self._phase_key_reuse_count,
                 "secagg_protocol_aborted": True,
             }
-            logical_round = self.logical_round(context.server_round)
-            if self._is_refresh_round(logical_round):
+            if (
+                self._is_refresh_round(logical_round)
+                and self._last_committed_refresh_round < logical_round
+            ):
                 self._last_discarded_refresh_round = max(self._last_discarded_refresh_round, logical_round)
+                if not self._kem_base_state_established:
+                    self._bootstrap_retry_rounds.add(int(logical_round) + 1)
             self._clear_workflow_state(
                 is_refresh=self._is_refresh_round(logical_round),
                 preserve_last_phase_stats=True,
@@ -754,6 +800,8 @@ class SecAggAggregator(Aggregator):
             logical_round = self.logical_round(context.server_round)
             if self._is_refresh_round(logical_round):
                 self._last_discarded_refresh_round = max(self._last_discarded_refresh_round, logical_round)
+                if not self._kem_base_state_established:
+                    self._bootstrap_retry_rounds.add(int(logical_round) + 1)
             print(
                 f"[PQSecAgg] logical_round {logical_round}: "
                 f"recovery failed ({exc}) - keeping previous global model for this round.",
@@ -775,6 +823,7 @@ class SecAggAggregator(Aggregator):
         logical_round = self.logical_round(context.server_round)
         if self._is_refresh_round(logical_round):
             self._last_committed_refresh_round = max(self._last_committed_refresh_round, logical_round)
+            self._kem_base_state_established = True
         self._clear_workflow_state(
             is_refresh=self._is_refresh_round(logical_round),
             preserve_last_phase_stats=True,
@@ -801,6 +850,24 @@ class SecAggAggregator(Aggregator):
         self._phase_key_reuse_count = 0
         if not preserve_last_phase_stats:
             self._last_phase_stats = {}
+
+    def _mark_logical_round_aborted(self, logical_round: int, survivors: list[int]) -> None:
+        survivor_ids = sorted(self._norm_client_id(cid) for cid in survivors)
+        self._active_server = None
+        self._active_shapes = None
+        self._active_survivors = survivor_ids
+        self._active_dropouts = [cid for cid in range(self._n_clients) if cid not in survivor_ids]
+        self._active_round_aborted = True
+        self._aborted_logical_rounds.add(int(logical_round))
+        if self._is_refresh_round(logical_round) and not self._kem_base_state_established:
+            self._bootstrap_retry_rounds.add(int(logical_round) + 1)
+        self._last_phase_stats = {
+            "secagg_active_clients": len(survivor_ids),
+            "secagg_survivor_count": len(survivor_ids),
+            "secagg_dropout_count": len(self._active_dropouts),
+            "secagg_reused_keys": self._phase_key_reuse_count,
+            "secagg_protocol_aborted": True,
+        }
 
     def phase_stats(self, phase: str, num_results: int) -> dict[str, Any]:
         if not self._workflow_mode:

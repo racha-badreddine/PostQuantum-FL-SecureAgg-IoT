@@ -1,0 +1,4 @@
+threshold,required_survivors,maximum_nominal_tolerated_dropouts,availability_patterns,aborted_patterns,successful_patterns,empirical_abort_probability,analytical_abort_probability,validation_basis
+6,6,4,500,21,479,0.042,0.0364866816,compiled native t=6 boundary tests plus retained identical 500-pattern replay
+7,7,3,500,74,426,0.148,0.1344971776,production t=7 corrected dropout rerun plus compiled native boundary tests
+8,8,2,500,188,312,0.376,0.3516527616,compiled native t=8 boundary tests plus retained identical 500-pattern replay

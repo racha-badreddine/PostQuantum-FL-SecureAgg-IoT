@@ -35,6 +35,11 @@ from src.resource_model import (
 	legacy_mj_conversions,
 )
 
+try:
+	from src.flower_secagg_baseline import metadata as flower_secagg_metadata
+except Exception:  # pragma: no cover - optional during partial imports
+	flower_secagg_metadata = None
+
 from utils.dataset import list_csv_files, sample_rows_from_files
 from utils.model import save_artifact
 from utils.preprocess import encode_labels, fit_transform_features, preprocess_sampled_dataframe
@@ -263,9 +268,16 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		"scheduler_factor": 0.5,
 		"min_learning_rate": 1e-6,
 		"label_smoothing": 0.0,
-		"aggregation": "fedavg",      # fedavg | fedmedian | fedprox | scaffold
+		"aggregation": "fedavg",      # fedavg | fedmedian | fedprox | scaffold | pqsecagg | flower_secagg
 		"fedprox_mu": 0.01,           # FedProx: proximal term coefficient
 		"scaffold_server_lr": 1.0,    # SCAFFOLD: server-side learning rate for control update
+		"flower_secagg_threshold": 7,
+		"flower_secagg_max_weight": 40004.0,
+		"flower_secagg_clipping_range": 8.0,
+		"flower_secagg_quantization_range": 4194304,
+		"flower_secagg_modulus_range": 2147483648,
+		"flower_secagg_protocol_origin": "Bonawitz et al. CCS 2017",
+		"flower_secagg_implementation": "Flower 1.28 SecAgg",
 		"partition": "device_group",
 		"no_class_weights": False,
 		"class_weight_power": 0.5,
@@ -311,7 +323,7 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 	cfg["aggregation"] = str(cfg["aggregation"]).lower()
 	if cfg["aggregation"] == "secagg":
 		cfg["aggregation"] = "pqsecagg"
-	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold", "pqsecagg"}
+	_valid_aggregations = {"fedavg", "fedmedian", "fedprox", "scaffold", "pqsecagg", "flower_secagg"}
 	if cfg["aggregation"] not in _valid_aggregations:
 		raise ValueError(f"aggregation must be one of: {', '.join(sorted(_valid_aggregations))}")
 	if int(cfg["num_rounds"]) <= 0:
@@ -342,6 +354,17 @@ def normalize_config(loaded: dict[str, Any], config_path: str) -> dict[str, Any]
 		raise ValueError("test_size must be between 0 and 1")
 	if int(cfg.get("secagg_refresh_interval", 10)) <= 0:
 		raise ValueError("secagg_refresh_interval must be > 0")
+	if int(cfg.get("flower_secagg_threshold", 7)) <= 0:
+		raise ValueError("flower_secagg_threshold must be > 0")
+	if int(cfg.get("flower_secagg_threshold", 7)) > int(cfg["num_clients"]):
+		raise ValueError("flower_secagg_threshold must be <= num_clients")
+	if cfg["aggregation"] == "flower_secagg":
+		cfg["protocol_origin"] = str(cfg.get("flower_secagg_protocol_origin", "Bonawitz et al. CCS 2017"))
+		cfg["implementation"] = str(cfg.get("flower_secagg_implementation", "Flower 1.28 SecAgg"))
+		cfg["flower_secagg_note"] = (
+			"Uses Flower's built-in SecAgg workflow/mod. Flower 1.28 uses SecP384R1 ECDH, "
+			"HKDF-SHA256/Fernet share encryption, Shamir sharing, and Flower integer quantization."
+		)
 	if cfg["run_log_path"] is None:
 		cfg["run_log_path"] = default_run_log_path(str(cfg["artifact_path"]))
 	if isinstance(cfg["drop_columns"], str):
@@ -759,6 +782,11 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"profile_cpu_allocation_note": "Profiles affect modeled device behavior, not Ray CPU scheduling.",
 	}
 	final_metrics = state.centralized_history[-1] if state.centralized_history else None
+	baseline_metadata = (
+		flower_secagg_metadata()
+		if str(state.config.get("aggregation", "")).lower() == "flower_secagg" and flower_secagg_metadata is not None
+		else {}
+	)
 	comparison_summary = {
 		"aggregation_method": str(state.config.get("aggregation", "fedavg")).lower(),
 		"model_type": str(state.config["model_type"]),
@@ -787,6 +815,7 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"modeled_total_energy_j": performance_summary["modeled_resource_metrics"]["modeled_total_energy_j"],
 		"modeled_total_experiment_time_s": performance_summary["modeled_resource_metrics"]["modeled_total_experiment_time_s"],
 		"resource_model_mode": str(state.config.get("resource_model_mode", RESOURCE_MODEL_MODE)),
+		"baseline_metadata": baseline_metadata,
 	}
 	if performance_summary["resources"]["total_energy_mj"] is not None:
 		comparison_summary["legacy_total_energy_mj_conversions"] = legacy_mj_conversions(
@@ -801,6 +830,7 @@ def persist_final_artifacts(state: PreparedState) -> None:
 		"timestamp": datetime.now().isoformat(timespec="seconds"),
 		"config": state.config,
 		"resource_model_mode": str(state.config.get("resource_model_mode", RESOURCE_MODEL_MODE)),
+		"baseline_metadata": baseline_metadata,
 		"prep_stats": state.prep_stats,
 		"num_classes": state.num_classes,
 		"label_order": [str(c) for c in state.label_encoder.classes_],
@@ -842,6 +872,7 @@ def persist_final_artifacts(state: PreparedState) -> None:
 			"metrics": final_metrics,
 			"performance_summary": performance_summary,
 			"comparison_summary": comparison_summary,
+			"baseline_metadata": baseline_metadata,
 			"convergence_round": convergence_round,
 			"total_training_time_s": round(total_training_time_s, 3),
 			"run_log_path": str(run_log_path.resolve()),

@@ -545,19 +545,32 @@ int main(void) {
     gen_identities(ids);
 
     int rc = 0;
-    rc |= run_round(ids, NULL, 0, "10 clients, 0 dropouts", 0);
+    int drop_order[] = {0, 1, 4, 7, 8, 2, 3, 5, 6, 9};
+    int max_tolerated_dropouts = N - SECAGG_THRESHOLD;
 
-    int d1[] = {0};
-    rc |= run_round(ids, d1, 1, "10 clients, 1 dropout (sum of survivors)", 0);
+    for (int n_drop = 0; n_drop <= max_tolerated_dropouts; n_drop++) {
+        char name[96];
+        snprintf(
+            name,
+            sizeof(name),
+            "threshold=%d, %d dropouts (expect success)",
+            SECAGG_THRESHOLD,
+            n_drop
+        );
+        rc |= run_round(ids, n_drop ? drop_order : NULL, n_drop, name, 0);
+    }
 
-    int d2[] = {0, 4};
-    rc |= run_round(ids, d2, 2, "10 clients, 2 dropouts (sum of survivors)", 0);
-
-    int d3[] = {0, 4, 7};
-    rc |= run_round(ids, d3, 3, "10 clients, 3 dropouts (sum of survivors)", 0);
-
-    int d4[] = {0, 1, 4, 7};
-    rc |= run_round(ids, d4, 4, "10 clients, 4 dropouts (expect abort)", 1);
+    if (max_tolerated_dropouts + 1 <= N) {
+        char name[96];
+        snprintf(
+            name,
+            sizeof(name),
+            "threshold=%d, %d dropouts (expect abort)",
+            SECAGG_THRESHOLD,
+            max_tolerated_dropouts + 1
+        );
+        rc |= run_round(ids, drop_order, max_tolerated_dropouts + 1, name, 1);
+    }
 
     rc |= test_spoofed_sender_rejected(ids);
     rc |= test_tampered_update_rejected(ids);

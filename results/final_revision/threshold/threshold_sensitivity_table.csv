@@ -1,0 +1,4 @@
+"threshold","required_survivors","max_tolerated_dropouts","analytical_abort_rate","empirical_abort_rate","empirical_aborts","patterns"
+"6","6","4","0.0364866816","0.042","21","500"
+"7","7","3","0.1344971776","0.148","74","500"
+"8","8","2","0.3516527616","0.376","188","500"

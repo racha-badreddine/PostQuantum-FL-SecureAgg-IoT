@@ -14,6 +14,7 @@ SecAggSimulator raises RuntimeError on construction.
 from __future__ import annotations
 
 import ctypes
+import os
 import pathlib
 import sys
 from typing import Optional
@@ -36,12 +37,16 @@ def _find_library() -> Optional[pathlib.Path]:
     root = here.parent                             # SecAgg/
 
     platform = sys.platform
+    variant = os.environ.get("SECAGG_BRIDGE_VARIANT", "").strip().lower()
+    if variant and variant not in {"t6", "t7", "t8"}:
+        variant = ""
+
     if platform.startswith("win"):
-        names = ["secagg_bridge.dll"]
+        names = [f"secagg_bridge_{variant}.dll"] if variant else ["secagg_bridge.dll"]
     elif platform == "darwin":
-        names = ["libsecagg_bridge.dylib"]
+        names = [f"libsecagg_bridge_{variant}.dylib"] if variant else ["libsecagg_bridge.dylib"]
     else:
-        names = ["libsecagg_bridge.so"]
+        names = [f"libsecagg_bridge_{variant}.so"] if variant else ["libsecagg_bridge.so"]
 
     search_dirs = [
         root / "build" / "Release",
