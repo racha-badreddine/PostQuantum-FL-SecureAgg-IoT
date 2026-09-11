@@ -1,9 +1,0 @@
-reviewer_concern,new_evidence_results,artifact_file
-missing classical secure-aggregation baseline,Flower SecAgg five-seed final runs,statistics/main_per_seed_results.csv
-lack of statistical validation,"mean, SD, SE, Student-t/Wilson 95% intervals",dropout/pqsecagg_dropout_summary.csv
-resource-model ambiguity,host vs modeled resource tables,resource/resource_summary.csv
-communication overhead attribution,serialized application payload; secagg_state_sync_bytes=0,dropout/pqsecagg_dropout_summary.csv
-dropout evaluation,corrected PQSecAgg 10-seed/500-round dropout rerun,dropout/pqsecagg_dropout_per_round.csv
-threshold robustness,compiled t=6/t=7/t=8 threshold validation retained when patterns match,threshold/threshold_sensitivity.csv
-memory realism,training-state requirement vs nominal RAM,resource/memory_feasibility.csv
-energy methodology,analytical assumed-power energy in joules,resource/energy_summary.csv

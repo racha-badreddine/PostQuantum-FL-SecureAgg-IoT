@@ -1,0 +1,4 @@
+profile,nominal_ram_mb,nominal_ram_bytes_decimal,nominal_ram_bytes_binary_if_relevant,training_state_lower_bound_bytes,additional_known_memory_bytes,combined_proven_lower_bound_bytes,status,interpretation
+ultra_low,2.0,2000000,2097152,2219872,20992,2240864,PROVEN INFEASIBLE,The proven lower bound exceeds nominal decimal RAM before unmeasured activations/runtime workspace.
+low,512.0,512000000,536870912,2219872,20992,2240864,NOT RULED OUT BY LOWER BOUND,"The proven lower bound fits nominal decimal RAM, but exact runtime peak remains unmeasured."
+medium,2048.0,2048000000,2147483648,2219872,20992,2240864,NOT RULED OUT BY LOWER BOUND,"The proven lower bound fits nominal decimal RAM, but exact runtime peak remains unmeasured."

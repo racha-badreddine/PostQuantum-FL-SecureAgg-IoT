@@ -1,0 +1,34 @@
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{Figures/results_final/fig_convergence_multiseed.pdf}
+  \caption{Multi-seed convergence over 50 communication rounds for FedAvg, Flower SecAgg, and PQSecAgg using five common seeds. Curves show the mean across seeds and shaded bands show Student-\(t\) 95\% confidence intervals. Panel (a) reports test accuracy and panel (b) reports macro-F1.}
+  \label{fig:convergence-multiseed}
+\end{figure*}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{Figures/results_final/fig_paired_performance.pdf}
+  \caption{Paired predictive-performance differences for PQSecAgg relative to FedAvg and Flower SecAgg over five common seeds. Points show mean paired differences and horizontal intervals show 95\% confidence intervals; the vertical line marks zero difference.}
+  \label{fig:paired-performance}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{Figures/results_final/fig_communication_comparison.pdf}
+  \caption{Serialized application payload over 50 communication rounds for FedAvg, Flower SecAgg, and PQSecAgg. Parameter-bearing traffic is separated into server-to-client downlink and client-to-server uplink traffic, while secure-aggregation protocol/control traffic is shown separately. Lower-level Flower, Ray, and transport framing are excluded.}
+  \label{fig:communication-comparison}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{Figures/results_final/fig_compute_sensitivity.pdf}
+  \caption{Compute-profile sensitivity for the analytical resource model. The relative compute coefficients for all device tiers are jointly scaled by multiplier \(\alpha\), while communication bytes, bandwidths, powers, predictive results, and protocol behavior are held fixed. The plotted value is PQSecAgg modeled total time normalized by FedAvg; \(\alpha=1\) is the frozen baseline scenario.}
+  \label{fig:compute-sensitivity}
+\end{figure}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{Figures/results_final/fig_dropout_threshold_analysis.pdf}
+  \caption{PQSecAgg dropout and threshold analysis over 500 logical rounds from 10 deterministic dropout seeds. Panel (a) shows the active-client distribution with production threshold \(t=7\); rounds with fewer than seven active clients abort by threshold. Panel (b) compares empirical abort probabilities with deterministic analytical expectations for \(t \in \{6,7,8\}\), with Wilson 95\% intervals shown for empirical proportions.}
+  \label{fig:dropout-threshold}
+\end{figure*}

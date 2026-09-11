@@ -1,0 +1,2 @@
+method,n,mean_corrected_modeled_total_experiment_time_s,sd_corrected_modeled_total_experiment_time_s,ci95_time_low_s,ci95_time_high_s,mean_corrected_modeled_total_energy_j,sd_corrected_modeled_total_energy_j,ci95_energy_low_j,ci95_energy_high_j,frozen_time_was_invalid,frozen_energy_was_invalid
+flower_secagg,5,109737.498698,0.0,109737.498698,109737.498698,67153.056475,0.0,67153.056475,67153.056475,True,True

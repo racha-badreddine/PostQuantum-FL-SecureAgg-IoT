@@ -1,4 +1,0 @@
-profile,nominal_ram_mb,model_parameters_bytes,gradient_estimate_bytes,optimizer_state_estimate_bytes,training_state_requirement_bytes,exceeds_decimal_nominal,exceeds_mib_nominal,full_stack_feasible,note
-ultra_low,2.0,554968,554968,1109936,2219872,True,True,False,Process RSS is recorded separately; nominal RAM is not physically enforced.
-low,128.0,554968,554968,1109936,2219872,False,False,True,Process RSS is recorded separately; nominal RAM is not physically enforced.
-medium,2048.0,554968,554968,1109936,2219872,False,False,True,Process RSS is recorded separately; nominal RAM is not physically enforced.

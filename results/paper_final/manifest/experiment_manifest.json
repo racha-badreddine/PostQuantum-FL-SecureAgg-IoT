@@ -1,0 +1,153 @@
+{
+  "created_at": "2026-08-24T01:20:11.159466+03:00",
+  "code": {
+    "git_commit": "0b972db93d3739d2eb8e7168e6306dcbc27762a2",
+    "git_branch": "optimized",
+    "git_tag": "final-pqsecagg-paper-experiment-freeze",
+    "git_tag_object": "d4407ca7826a843d9b296a7ad7367bcd4d9becfb",
+    "working_tree_clean": false,
+    "git_status_short_at_manifest_generation_replaced_by": "source/config/test tree was clean at freeze; generated-result deletion list is recorded separately",
+    "working_tree_clean_at_freeze_before_result_cleanup": true,
+    "modified_or_untracked_source_config_test_files_at_freeze": [],
+    "pre_final_cleanup_inventory": "results/pre_final_cleanup_inventory.json"
+  },
+  "software": {
+    "python_version": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "package_versions": {
+      "flwr": "1.28.0",
+      "torch": "2.11.0+cu126",
+      "numpy": "2.4.3",
+      "scipy": "1.17.1",
+      "cryptography": "46.0.6",
+      "pycryptodome": "3.23.0",
+      "ray": "2.51.1"
+    },
+    "cmake_version": "cmake version 3.31.2",
+    "native_crypto_probe": "True"
+  },
+  "system": {
+    "os": "Windows-11-10.0.26200-SP0",
+    "cpu_model": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+    "cpu_physical_cores": 24,
+    "cpu_logical_cores": 32,
+    "ram_bytes": 34046238720,
+    "gpu_used": false,
+    "device": "cpu",
+    "environment_variables": {
+      "OMP_NUM_THREADS": null,
+      "MKL_NUM_THREADS": null,
+      "CUDA_VISIBLE_DEVICES": null,
+      "SECAGG_BRIDGE_VARIANT": null
+    }
+  },
+  "data": {
+    "dataset_name": "CICIoT2023",
+    "dataset_path": "./data/MERGED_CSV",
+    "records_used": 500000,
+    "train_test_split": 0.2,
+    "partitioning": "device_group",
+    "label_column": "Label",
+    "label_mode": 8
+  },
+  "model": {
+    "type": "lstm",
+    "hidden_layer_sizes": [
+      128,
+      64
+    ],
+    "use_batch_norm": true,
+    "parameter_count_bytes_expected": 554968,
+    "optimizer": "adamw",
+    "learning_rate": 0.001,
+    "weight_decay": 0.001,
+    "batch_size": 128,
+    "local_epochs": 5,
+    "global_rounds": 50
+  },
+  "clients": {
+    "num_clients": 10,
+    "fixed_profile_assignment": {
+      "0": "low",
+      "1": "low",
+      "2": "medium",
+      "3": "low",
+      "4": "ultra_low",
+      "5": "medium",
+      "6": "low",
+      "7": "low",
+      "8": "ultra_low",
+      "9": "low"
+    },
+    "realized_profile_counts": {
+      "ultra_low": 2,
+      "low": 6,
+      "medium": 2
+    }
+  },
+  "seeds": {
+    "main_training_seeds": [
+      42,
+      52,
+      62,
+      72,
+      82
+    ],
+    "dropout_seeds": [
+      1001,
+      1002,
+      1003,
+      1004,
+      1005,
+      1006,
+      1007,
+      1008,
+      1009,
+      1010
+    ],
+    "profile_seed": 42,
+    "data_partition_seed_policy": "same as training seed for main runs; 42 for dropout robustness"
+  },
+  "pqsecagg": {
+    "n": 10,
+    "production_threshold": 7,
+    "kem_refresh_interval": 10,
+    "expected_normal_refresh_rounds": [
+      1,
+      11,
+      21,
+      31,
+      41
+    ],
+    "ml_kem": "ML-KEM-768",
+    "ml_dsa": "ML-DSA-65",
+    "hkdf": "HKDF-SHA256",
+    "aead": "XChaCha20-Poly1305",
+    "session_handling": "server signed controls bind session_id",
+    "bootstrap_retry_policy": "retry KEM establishment on next logical round while committed base state is uninitialized",
+    "active_set_lifecycle": "post-setup dropout; final active set committed before masking/reveal"
+  },
+  "flower_secagg": {
+    "flower_version": "1.28.0",
+    "threshold": 7,
+    "max_weight": 40004,
+    "clipping_range": 8.0,
+    "quantization_range": 4194304,
+    "modulus_range": 2147483648,
+    "modulus_reason": "Flower 1.28/NumPy RandomState Windows int32 limitation",
+    "flower_default_max_weight_used": false
+  },
+  "resource_model": {
+    "resource_model_mode": "analytical",
+    "isolated_host_local_training_compute_s": 13.588777625,
+    "relative_compute_speeds": {
+      "ultra_low": 0.04,
+      "low": 0.12,
+      "medium": 0.35
+    },
+    "energy_model": "analytical_assumed_power",
+    "synchronous_timing_rule": "phase time is max participating client time; round time is sum of phase times"
+  },
+  "config_hashes_path": "results/paper_final/manifest/config_hashes.json",
+  "source_hashes_path": "results/paper_final/manifest/source_hashes.json",
+  "run_plan_path": "results/paper_final/manifest/run_plan.json"
+}

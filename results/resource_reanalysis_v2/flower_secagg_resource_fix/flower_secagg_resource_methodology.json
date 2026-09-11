@@ -1,0 +1,82 @@
+{
+  "compute_timing_limitations": {
+    "flower_secure_aggregation_mod_compute": "not available in frozen per-client/per-phase logs; no fabricated compute time was added",
+    "local_training": "uses frozen isolated_host_local_training_compute_s"
+  },
+  "flower_payload_model": {
+    "masked_int64_uplink_bytes_per_client": 1110064,
+    "protocol_phase_bytes_per_client": {
+      "collect_masked_vectors_encrypted_share_relay_downlink": 6084,
+      "setup_control_downlink": 48,
+      "share_keys_downlink": 4300,
+      "share_keys_uplink": 6084,
+      "unmask_downlink": 80,
+      "unmask_uplink": 540
+    },
+    "round_1_downlink_bytes_per_client": 554968,
+    "rounds_2_to_50_downlink_bytes_per_client": 1109936
+  },
+  "formulas": {
+    "client_phase_time_s": "compute + upload + download",
+    "compute_time_s": "host_compute_time_s / relative_compute_speed",
+    "energy_j": "profile_power_mw * client_phase_time_s / 1000 summed over clients and phases",
+    "experiment_time_s": "round_1_time + 49 * rounds_2_to_50_time",
+    "synchronous_phase_time_s": "max_i(client_phase_time_i)",
+    "transfer_time_s": "8 * bytes / (1000 * kbps)"
+  },
+  "frozen_commit": "0b972db93d3739d2eb8e7168e6306dcbc27762a2",
+  "frozen_tag": "final-pqsecagg-paper-experiment-freeze",
+  "generation_timestamp_utc": "2026-08-28T12:30:00+00:00",
+  "input_hashes": {
+    "results/paper_final/communication/communication_comparison.csv": "bbb52ab3770f38c185febf8e3198dd156b94a8198ebd0c82e23d378f92e106ed",
+    "results/paper_final/energy/energy_summary.csv": "bef419f308d316d34b01d8c93d0f342b59b9844cb18f8c12e2ef316a2b47a9d4",
+    "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_42_log_profile_mapping.json": "860fa6394e0daf9e563df9a7c2e5c7737c7efad4d73132360b98c88999d3a9e1",
+    "results/paper_final/resource/resource_summary.csv": "dae65e065a88bf48c97e1339caac20a8c9838e9f13b77557248d849fa4597e1e",
+    "results/resource_reanalysis_v2/communication_accounting_audit/communication_accounting_explanation.json": "60dfe7a6bd82d0d0ddf65cfa7b7b657354380fec269408b6b919d3f0c2b3588c",
+    "results/resource_reanalysis_v2/communication_accounting_audit/communication_component_audit.csv": "c74c2619d555ba27fcb6d603692212e1a8dc28c0153e53deddc89137cb992f3e",
+    "src/device_profiles.py": "d8bedf723b2c706097441b13b0f5a62222e3f0d0a2ce0bea7ba72329bbc2def5",
+    "src/flower_runtime.py": "c723de3cfed3a5e894378839ec3f05cda6cf483f47092b73f409a63d6934bf4b",
+    "src/flower_secagg_baseline.py": "8880d28fd1f3cbb03c3f8e3ba348a0c7c9ded1930b4973f46e186c8714a0502e",
+    "src/resource_model.py": "3a6ba2d562ef776ee0ece7c099666e1d934084a9fbcb4332a94ca78c8eb0c51f",
+    "src/server_app.py": "8b6aa36654f382b2be2c37271e7627df987e74244b71f75d78aab9b9633c7574",
+    "src/shared.py": "b181f99dcb0bf4e6af5e6e07c91173e9a2cc9357886a3ac53abc4cf91b2f9791"
+  },
+  "profile_mapping": [
+    "low",
+    "low",
+    "medium",
+    "low",
+    "ultra_low",
+    "medium",
+    "low",
+    "low",
+    "ultra_low",
+    "low"
+  ],
+  "profiles": {
+    "low": {
+      "downlink_kbps": 1000.0,
+      "power_mw": 900.0,
+      "relative_compute_speed": 0.12,
+      "uplink_kbps": 1000.0
+    },
+    "medium": {
+      "downlink_kbps": 10000.0,
+      "power_mw": 3500.0,
+      "relative_compute_speed": 0.35,
+      "uplink_kbps": 10000.0
+    },
+    "ultra_low": {
+      "downlink_kbps": 9.6,
+      "power_mw": 80.0,
+      "relative_compute_speed": 0.04,
+      "uplink_kbps": 9.6
+    }
+  },
+  "sanity_checks": {
+    "fedavg_frozen_time_reconstruction_s": 63233.305365,
+    "flower_corrected_energy_j": 67153.056475,
+    "flower_corrected_time_s": 109737.498698
+  },
+  "training_reference_s": 13.588777625
+}

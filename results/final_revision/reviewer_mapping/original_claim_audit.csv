@@ -1,5 +1,0 @@
-original_claim,old_value,new_value,reason_changed,manuscript_section
-PQSecAgg dropout abort rate included bootstrap cascade,87/500 in superseded pre-bootstrap-fix audit,74/500 active-count threshold aborts,bootstrap retry lifecycle correction removed missing-base-state cascading aborts,dropout robustness
-communication overhead includes Flower/Ray state synchronization,historical artifact dependent,secagg_state_sync_bytes=0 for corrected PQSecAgg dropout rerun,client-private state no longer crosses server boundary,communication overhead
-energy reported from mJ values as MJ,ambiguous legacy total_energy_mj,modeled_total_energy_j,correct SI conversion and labeling,resource/energy
-35/45/20 realized fleet split,sampling weights,2 ultra_low / 6 low / 2 medium,fixed profile assignment is the realized fleet,experimental setup

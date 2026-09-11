@@ -1,0 +1,372 @@
+[
+  {
+    "category": "main",
+    "method": "fedavg",
+    "seed": 42,
+    "config_path": "results/paper_final/main_runs/fedavg/configs/fedavg_seed_42.json",
+    "stdout_path": "results/paper_final/main_runs/fedavg/stdout/fedavg_seed_42.txt",
+    "run_log_path": "results/paper_final/main_runs/fedavg/fedavg_seed_42_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedavg/fedavg_seed_42.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedavg",
+    "seed": 52,
+    "config_path": "results/paper_final/main_runs/fedavg/configs/fedavg_seed_52.json",
+    "stdout_path": "results/paper_final/main_runs/fedavg/stdout/fedavg_seed_52.txt",
+    "run_log_path": "results/paper_final/main_runs/fedavg/fedavg_seed_52_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedavg/fedavg_seed_52.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedavg",
+    "seed": 62,
+    "config_path": "results/paper_final/main_runs/fedavg/configs/fedavg_seed_62.json",
+    "stdout_path": "results/paper_final/main_runs/fedavg/stdout/fedavg_seed_62.txt",
+    "run_log_path": "results/paper_final/main_runs/fedavg/fedavg_seed_62_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedavg/fedavg_seed_62.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedavg",
+    "seed": 72,
+    "config_path": "results/paper_final/main_runs/fedavg/configs/fedavg_seed_72.json",
+    "stdout_path": "results/paper_final/main_runs/fedavg/stdout/fedavg_seed_72.txt",
+    "run_log_path": "results/paper_final/main_runs/fedavg/fedavg_seed_72_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedavg/fedavg_seed_72.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedavg",
+    "seed": 82,
+    "config_path": "results/paper_final/main_runs/fedavg/configs/fedavg_seed_82.json",
+    "stdout_path": "results/paper_final/main_runs/fedavg/stdout/fedavg_seed_82.txt",
+    "run_log_path": "results/paper_final/main_runs/fedavg/fedavg_seed_82_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedavg/fedavg_seed_82.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedprox",
+    "seed": 42,
+    "config_path": "results/paper_final/main_runs/fedprox/configs/fedprox_seed_42.json",
+    "stdout_path": "results/paper_final/main_runs/fedprox/stdout/fedprox_seed_42.txt",
+    "run_log_path": "results/paper_final/main_runs/fedprox/fedprox_seed_42_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedprox/fedprox_seed_42.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedprox",
+    "seed": 52,
+    "config_path": "results/paper_final/main_runs/fedprox/configs/fedprox_seed_52.json",
+    "stdout_path": "results/paper_final/main_runs/fedprox/stdout/fedprox_seed_52.txt",
+    "run_log_path": "results/paper_final/main_runs/fedprox/fedprox_seed_52_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedprox/fedprox_seed_52.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedprox",
+    "seed": 62,
+    "config_path": "results/paper_final/main_runs/fedprox/configs/fedprox_seed_62.json",
+    "stdout_path": "results/paper_final/main_runs/fedprox/stdout/fedprox_seed_62.txt",
+    "run_log_path": "results/paper_final/main_runs/fedprox/fedprox_seed_62_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedprox/fedprox_seed_62.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedprox",
+    "seed": 72,
+    "config_path": "results/paper_final/main_runs/fedprox/configs/fedprox_seed_72.json",
+    "stdout_path": "results/paper_final/main_runs/fedprox/stdout/fedprox_seed_72.txt",
+    "run_log_path": "results/paper_final/main_runs/fedprox/fedprox_seed_72_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedprox/fedprox_seed_72.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedprox",
+    "seed": 82,
+    "config_path": "results/paper_final/main_runs/fedprox/configs/fedprox_seed_82.json",
+    "stdout_path": "results/paper_final/main_runs/fedprox/stdout/fedprox_seed_82.txt",
+    "run_log_path": "results/paper_final/main_runs/fedprox/fedprox_seed_82_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedprox/fedprox_seed_82.joblib"
+  },
+  {
+    "category": "main",
+    "method": "scaffold",
+    "seed": 42,
+    "config_path": "results/paper_final/main_runs/scaffold/configs/scaffold_seed_42.json",
+    "stdout_path": "results/paper_final/main_runs/scaffold/stdout/scaffold_seed_42.txt",
+    "run_log_path": "results/paper_final/main_runs/scaffold/scaffold_seed_42_log.json",
+    "artifact_path": "results/paper_final/main_runs/scaffold/scaffold_seed_42.joblib"
+  },
+  {
+    "category": "main",
+    "method": "scaffold",
+    "seed": 52,
+    "config_path": "results/paper_final/main_runs/scaffold/configs/scaffold_seed_52.json",
+    "stdout_path": "results/paper_final/main_runs/scaffold/stdout/scaffold_seed_52.txt",
+    "run_log_path": "results/paper_final/main_runs/scaffold/scaffold_seed_52_log.json",
+    "artifact_path": "results/paper_final/main_runs/scaffold/scaffold_seed_52.joblib"
+  },
+  {
+    "category": "main",
+    "method": "scaffold",
+    "seed": 62,
+    "config_path": "results/paper_final/main_runs/scaffold/configs/scaffold_seed_62.json",
+    "stdout_path": "results/paper_final/main_runs/scaffold/stdout/scaffold_seed_62.txt",
+    "run_log_path": "results/paper_final/main_runs/scaffold/scaffold_seed_62_log.json",
+    "artifact_path": "results/paper_final/main_runs/scaffold/scaffold_seed_62.joblib"
+  },
+  {
+    "category": "main",
+    "method": "scaffold",
+    "seed": 72,
+    "config_path": "results/paper_final/main_runs/scaffold/configs/scaffold_seed_72.json",
+    "stdout_path": "results/paper_final/main_runs/scaffold/stdout/scaffold_seed_72.txt",
+    "run_log_path": "results/paper_final/main_runs/scaffold/scaffold_seed_72_log.json",
+    "artifact_path": "results/paper_final/main_runs/scaffold/scaffold_seed_72.joblib"
+  },
+  {
+    "category": "main",
+    "method": "scaffold",
+    "seed": 82,
+    "config_path": "results/paper_final/main_runs/scaffold/configs/scaffold_seed_82.json",
+    "stdout_path": "results/paper_final/main_runs/scaffold/stdout/scaffold_seed_82.txt",
+    "run_log_path": "results/paper_final/main_runs/scaffold/scaffold_seed_82_log.json",
+    "artifact_path": "results/paper_final/main_runs/scaffold/scaffold_seed_82.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedmedian",
+    "seed": 42,
+    "config_path": "results/paper_final/main_runs/fedmedian/configs/fedmedian_seed_42.json",
+    "stdout_path": "results/paper_final/main_runs/fedmedian/stdout/fedmedian_seed_42.txt",
+    "run_log_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_42_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_42.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedmedian",
+    "seed": 52,
+    "config_path": "results/paper_final/main_runs/fedmedian/configs/fedmedian_seed_52.json",
+    "stdout_path": "results/paper_final/main_runs/fedmedian/stdout/fedmedian_seed_52.txt",
+    "run_log_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_52_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_52.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedmedian",
+    "seed": 62,
+    "config_path": "results/paper_final/main_runs/fedmedian/configs/fedmedian_seed_62.json",
+    "stdout_path": "results/paper_final/main_runs/fedmedian/stdout/fedmedian_seed_62.txt",
+    "run_log_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_62_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_62.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedmedian",
+    "seed": 72,
+    "config_path": "results/paper_final/main_runs/fedmedian/configs/fedmedian_seed_72.json",
+    "stdout_path": "results/paper_final/main_runs/fedmedian/stdout/fedmedian_seed_72.txt",
+    "run_log_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_72_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_72.joblib"
+  },
+  {
+    "category": "main",
+    "method": "fedmedian",
+    "seed": 82,
+    "config_path": "results/paper_final/main_runs/fedmedian/configs/fedmedian_seed_82.json",
+    "stdout_path": "results/paper_final/main_runs/fedmedian/stdout/fedmedian_seed_82.txt",
+    "run_log_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_82_log.json",
+    "artifact_path": "results/paper_final/main_runs/fedmedian/fedmedian_seed_82.joblib"
+  },
+  {
+    "category": "main",
+    "method": "flower_secagg",
+    "seed": 42,
+    "config_path": "results/paper_final/main_runs/flower_secagg/configs/flower_secagg_seed_42.json",
+    "stdout_path": "results/paper_final/main_runs/flower_secagg/stdout/flower_secagg_seed_42.txt",
+    "run_log_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_42_log.json",
+    "artifact_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_42.joblib"
+  },
+  {
+    "category": "main",
+    "method": "flower_secagg",
+    "seed": 52,
+    "config_path": "results/paper_final/main_runs/flower_secagg/configs/flower_secagg_seed_52.json",
+    "stdout_path": "results/paper_final/main_runs/flower_secagg/stdout/flower_secagg_seed_52.txt",
+    "run_log_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_52_log.json",
+    "artifact_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_52.joblib"
+  },
+  {
+    "category": "main",
+    "method": "flower_secagg",
+    "seed": 62,
+    "config_path": "results/paper_final/main_runs/flower_secagg/configs/flower_secagg_seed_62.json",
+    "stdout_path": "results/paper_final/main_runs/flower_secagg/stdout/flower_secagg_seed_62.txt",
+    "run_log_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_62_log.json",
+    "artifact_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_62.joblib"
+  },
+  {
+    "category": "main",
+    "method": "flower_secagg",
+    "seed": 72,
+    "config_path": "results/paper_final/main_runs/flower_secagg/configs/flower_secagg_seed_72.json",
+    "stdout_path": "results/paper_final/main_runs/flower_secagg/stdout/flower_secagg_seed_72.txt",
+    "run_log_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_72_log.json",
+    "artifact_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_72.joblib"
+  },
+  {
+    "category": "main",
+    "method": "flower_secagg",
+    "seed": 82,
+    "config_path": "results/paper_final/main_runs/flower_secagg/configs/flower_secagg_seed_82.json",
+    "stdout_path": "results/paper_final/main_runs/flower_secagg/stdout/flower_secagg_seed_82.txt",
+    "run_log_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_82_log.json",
+    "artifact_path": "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_82.joblib"
+  },
+  {
+    "category": "main",
+    "method": "pqsecagg",
+    "seed": 42,
+    "config_path": "results/paper_final/main_runs/pqsecagg/configs/pqsecagg_seed_42.json",
+    "stdout_path": "results/paper_final/main_runs/pqsecagg/stdout/pqsecagg_seed_42.txt",
+    "run_log_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_42_log.json",
+    "artifact_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_42.joblib"
+  },
+  {
+    "category": "main",
+    "method": "pqsecagg",
+    "seed": 52,
+    "config_path": "results/paper_final/main_runs/pqsecagg/configs/pqsecagg_seed_52.json",
+    "stdout_path": "results/paper_final/main_runs/pqsecagg/stdout/pqsecagg_seed_52.txt",
+    "run_log_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_52_log.json",
+    "artifact_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_52.joblib"
+  },
+  {
+    "category": "main",
+    "method": "pqsecagg",
+    "seed": 62,
+    "config_path": "results/paper_final/main_runs/pqsecagg/configs/pqsecagg_seed_62.json",
+    "stdout_path": "results/paper_final/main_runs/pqsecagg/stdout/pqsecagg_seed_62.txt",
+    "run_log_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_62_log.json",
+    "artifact_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_62.joblib"
+  },
+  {
+    "category": "main",
+    "method": "pqsecagg",
+    "seed": 72,
+    "config_path": "results/paper_final/main_runs/pqsecagg/configs/pqsecagg_seed_72.json",
+    "stdout_path": "results/paper_final/main_runs/pqsecagg/stdout/pqsecagg_seed_72.txt",
+    "run_log_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_72_log.json",
+    "artifact_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_72.joblib"
+  },
+  {
+    "category": "main",
+    "method": "pqsecagg",
+    "seed": 82,
+    "config_path": "results/paper_final/main_runs/pqsecagg/configs/pqsecagg_seed_82.json",
+    "stdout_path": "results/paper_final/main_runs/pqsecagg/stdout/pqsecagg_seed_82.txt",
+    "run_log_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_82_log.json",
+    "artifact_path": "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_82.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1001,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1001.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1001.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1001_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1001.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1002,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1002.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1002.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1002_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1002.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1003,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1003.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1003.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1003_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1003.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1004,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1004.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1004.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1004_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1004.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1005,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1005.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1005.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1005_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1005.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1006,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1006.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1006.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1006_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1006.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1007,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1007.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1007.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1007_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1007.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1008,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1008.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1008.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1008_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1008.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1009,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1009.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1009.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1009_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1009.joblib"
+  },
+  {
+    "category": "dropout",
+    "method": "pqsecagg",
+    "seed": 42,
+    "dropout_seed": 1010,
+    "config_path": "results/paper_final/dropout/configs/pqsecagg_dropout_trainseed_42_dropoutseed_1010.json",
+    "stdout_path": "results/paper_final/dropout/stdout/pqsecagg_dropout_trainseed_42_dropoutseed_1010.txt",
+    "run_log_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1010_log.json",
+    "artifact_path": "results/paper_final/dropout/pqsecagg_dropout_trainseed_42_dropoutseed_1010.joblib"
+  }
+]
