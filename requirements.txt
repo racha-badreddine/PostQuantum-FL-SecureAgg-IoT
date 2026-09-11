@@ -4,4 +4,4 @@ torch
 scikit-learn
 wfdb
 tqdm
-flwr
+flwr==1.28.0

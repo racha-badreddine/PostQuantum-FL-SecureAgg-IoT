@@ -36,6 +36,7 @@ typedef struct {
     int    n_clients;
     size_t update_len;
 
+    secagg_session_id_t session_id;
     secagg_round_id_t round_id;
 
     /* Own keypairs */
@@ -68,6 +69,7 @@ int client_round_init(
     int                     client_id,
     int                     n_clients,
     size_t                  update_len,
+    const secagg_session_id_t session_id,
     const secagg_round_id_t round_id,
     const uint8_t           sign_pk[SECAGG_SIGN_PK_LEN],
     const uint8_t           sign_sk[SECAGG_SIGN_SK_LEN],

@@ -7,11 +7,16 @@
 #include "pq_config.h"
 
 #define SECAGG_MAX_CLIENTS         10
+#ifndef SECAGG_THRESHOLD
 #define SECAGG_THRESHOLD            7
-#define SECAGG_MAX_DROPOUTS         3
+#endif
+#ifndef SECAGG_MAX_DROPOUTS
+#define SECAGG_MAX_DROPOUTS        (SECAGG_MAX_CLIENTS - SECAGG_THRESHOLD)
+#endif
 #define SECAGG_SEED_LEN            32
 #define SECAGG_SHARED_SECRET_LEN   32
 #define SECAGG_ROUND_ID_LEN        16
+#define SECAGG_SESSION_ID_LEN      32
 
 /*
  * "BOX" names are kept to avoid breaking old logic and struct names,
@@ -30,6 +35,7 @@
 
 typedef uint8_t secagg_seed_t[SECAGG_SEED_LEN];
 typedef uint8_t secagg_round_id_t[SECAGG_ROUND_ID_LEN];
+typedef uint8_t secagg_session_id_t[SECAGG_SESSION_ID_LEN];
 
 typedef enum {
     SECAGG_OK              =  0,

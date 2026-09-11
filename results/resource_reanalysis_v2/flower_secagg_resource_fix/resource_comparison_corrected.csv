@@ -1,0 +1,4 @@
+method,source,mean_modeled_total_experiment_time_s,sd_modeled_total_experiment_time_s,mean_modeled_total_energy_j,sd_modeled_total_energy_j
+fedavg,frozen_results_paper_final,63233.30535,0.0,56989.0999,0.0
+flower_secagg,corrected_post_hoc_reanalysis,109737.498698,0.0,67153.056475,0.0
+pqsecagg,frozen_results_paper_final,65957.972608,1.65837,57603.632544,4.030422

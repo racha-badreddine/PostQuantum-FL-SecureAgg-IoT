@@ -10,6 +10,11 @@ static void pairwise_label(char *label, size_t label_len, int client_id, int pee
     snprintf(label, label_len, "pw:%d:%d", lo, hi);
 }
 
+static void session_round_salt(const secagg_mask_state_t *s, uint8_t out[SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN]) {
+    memcpy(out, s->session_id, SECAGG_SESSION_ID_LEN);
+    memcpy(out + SECAGG_SESSION_ID_LEN, s->round_id, SECAGG_ROUND_ID_LEN);
+}
+
 static int derive_pairwise_seed(secagg_mask_state_t *s, int peer) {
     if (!(s->pairwise_base_mask & (1u << peer))) {
         memset(s->pairwise_seed[peer], 0, SECAGG_SEED_LEN);
@@ -18,25 +23,31 @@ static int derive_pairwise_seed(secagg_mask_state_t *s, int peer) {
 
     char label[32];
     pairwise_label(label, sizeof(label), s->client_id, peer);
-    return secagg_kdf(
+    uint8_t salt[SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN];
+    session_round_salt(s, salt);
+    return secagg_kdf_info(
         s->pairwise_seed[peer],
         s->pairwise_base_seed[peer],
         SECAGG_SEED_LEN,
-        s->round_id,
-        label
+        salt,
+        sizeof(salt),
+        (const uint8_t *)label,
+        strlen(label)
     );
 }
 
 int masks_init(secagg_mask_state_t *s, int client_id, int n,
-               size_t update_len, const secagg_round_id_t round_id)
+               size_t update_len, const secagg_session_id_t session_id,
+               const secagg_round_id_t round_id)
 {
-    if (!s || client_id < 0 || client_id >= n) return SECAGG_ERR_PARAM;
+    if (!s || !session_id || client_id < 0 || client_id >= n) return SECAGG_ERR_PARAM;
     if (n > SECAGG_MAX_CLIENTS || update_len == 0) return SECAGG_ERR_PARAM;
 
     memset(s, 0, sizeof(*s));
     s->client_id  = client_id;
     s->n_clients  = n;
     s->update_len = update_len;
+    memcpy(s->session_id, session_id, SECAGG_SESSION_ID_LEN);
     memcpy(s->round_id, round_id, SECAGG_ROUND_ID_LEN);
     s->scratch = malloc(update_len * sizeof(float));
     if (!s->scratch) return SECAGG_ERR_MEMORY;

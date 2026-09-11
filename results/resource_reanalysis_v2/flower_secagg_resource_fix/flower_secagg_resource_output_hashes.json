@@ -1,0 +1,11 @@
+{
+  "generation_timestamp_utc": "2026-08-28T12:30:00+00:00",
+  "output_hashes": {
+    "results\\resource_reanalysis_v2\\flower_secagg_resource_fix\\flower_secagg_resource_methodology.json": "3d8c5dd4b6d39514d58e3f7e4d333d57f30549b5c8cc05e905dfdee57ac55f0d",
+    "results\\resource_reanalysis_v2\\flower_secagg_resource_fix\\flower_secagg_resource_per_seed.csv": "4acf7683074189784731baf6a8d61fb1d5dab0da173c51eaba79d85b7316f04a",
+    "results\\resource_reanalysis_v2\\flower_secagg_resource_fix\\flower_secagg_resource_phase_breakdown.csv": "9169037c5d00656c363154e5613fd05989af56ea238d476d35cd276f793f9765",
+    "results\\resource_reanalysis_v2\\flower_secagg_resource_fix\\flower_secagg_resource_summary.csv": "892da65566e0e8f9b742cafef9cf8a8b0350d94ea700b33ace7f9eb939048b25",
+    "results\\resource_reanalysis_v2\\flower_secagg_resource_fix\\resource_comparison_corrected.csv": "9f7823df9ab047434c3b4895389a54a5842fb5470c4015d1cfe36f01ee66cb4c"
+  },
+  "script_sha256": "638f951d01c14f25ead398d21f1aca1e7cdc0fd450eada8e965bc06a6eab1bc9"
+}

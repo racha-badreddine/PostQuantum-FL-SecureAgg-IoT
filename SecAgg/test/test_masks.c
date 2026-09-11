@@ -12,6 +12,9 @@
 
 #define UPDATE_LEN 64
 
+static const uint8_t TEST_SESSION_ID[SECAGG_SESSION_ID_LEN] = {3};
+static const uint8_t TEST_SESSION_ID_2[SECAGG_SESSION_ID_LEN] = {4};
+
 int main(void) {
     secagg_crypto_init();
 
@@ -23,8 +26,8 @@ int main(void) {
     secagg_random_bytes(shared, SECAGG_SHARED_SECRET_LEN);
 
     secagg_mask_state_t c0, c1;
-    masks_init(&c0, 0, 2, UPDATE_LEN, rid);
-    masks_init(&c1, 1, 2, UPDATE_LEN, rid);
+    masks_init(&c0, 0, 2, UPDATE_LEN, TEST_SESSION_ID, rid);
+    masks_init(&c1, 1, 2, UPDATE_LEN, TEST_SESSION_ID, rid);
 
     masks_register_peer_secret(&c0, 1, shared);
     masks_register_peer_secret(&c1, 0, shared);
@@ -63,5 +66,64 @@ int main(void) {
 
     masks_destroy(&c0);
     masks_destroy(&c1);
-    return max_err < 1e-6f ? 0 : 1;
+    if (max_err >= 1e-6f) return 1;
+
+    secagg_round_id_t rid2;
+    secagg_random_bytes(rid2, SECAGG_ROUND_ID_LEN);
+    while (memcmp(rid, rid2, SECAGG_ROUND_ID_LEN) == 0) {
+        secagg_random_bytes(rid2, SECAGG_ROUND_ID_LEN);
+    }
+
+    secagg_mask_state_t f0;
+    masks_init(&f0, 0, 2, UPDATE_LEN, TEST_SESSION_ID, rid);
+    masks_register_peer_secret(&f0, 1, shared);
+
+    float pw_r1[UPDATE_LEN], pw_r2[UPDATE_LEN];
+    masks_expand_pairwise(&f0, 1, pw_r1);
+    masks_prepare_round(&f0, rid2);
+    masks_expand_pairwise(&f0, 1, pw_r2);
+
+    int pairwise_differs = 0;
+    for (int k = 0; k < UPDATE_LEN; k++) {
+        if (pw_r1[k] != pw_r2[k]) {
+            pairwise_differs = 1;
+            break;
+        }
+    }
+    printf("Pairwise round freshness test: %s\n", pairwise_differs ? "PASS" : "FAIL");
+
+    secagg_mask_state_t f_session;
+    masks_init(&f_session, 0, 2, UPDATE_LEN, TEST_SESSION_ID_2, rid);
+    masks_register_peer_secret(&f_session, 1, shared);
+    float pw_session[UPDATE_LEN];
+    masks_expand_pairwise(&f_session, 1, pw_session);
+    int session_differs = 0;
+    for (int k = 0; k < UPDATE_LEN; k++) {
+        if (pw_r1[k] != pw_session[k]) {
+            session_differs = 1;
+            break;
+        }
+    }
+    printf("Pairwise session separation test: %s\n", session_differs ? "PASS" : "FAIL");
+
+    secagg_mask_state_t s0;
+    masks_init(&s0, 0, 2, UPDATE_LEN, TEST_SESSION_ID, rid);
+    float self_r1[UPDATE_LEN], self_r2[UPDATE_LEN];
+    masks_expand_self(&s0, self_r1);
+    masks_prepare_round(&s0, rid2);
+    masks_expand_self(&s0, self_r2);
+
+    int self_differs = 0;
+    for (int k = 0; k < UPDATE_LEN; k++) {
+        if (self_r1[k] != self_r2[k]) {
+            self_differs = 1;
+            break;
+        }
+    }
+    printf("Self-mask freshness test: %s\n", self_differs ? "PASS" : "FAIL");
+
+    masks_destroy(&f0);
+    masks_destroy(&f_session);
+    masks_destroy(&s0);
+    return (pairwise_differs && session_differs && self_differs) ? 0 : 1;
 }

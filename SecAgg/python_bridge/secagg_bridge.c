@@ -14,6 +14,7 @@
 #include "../include/server_round.h"
 #include "../include/messages.h"
 #include "../include/transport.h"
+#include "../include/peer_transport.h"
 #include "../include/secret_sharing.h"
 #include "../include/types.h"
 #include "../include/crypto.h"
@@ -43,6 +44,7 @@ const char *secagg_sim_last_error(void) {
 struct secagg_sim {
     int      n_clients;
     uint32_t update_len;
+    uint8_t  session_id[SECAGG_SESSION_ID_LEN];
     uint8_t  round_id[SECAGG_ROUND_ID_LEN];
 
     /* Server ML-KEM keypair */
@@ -130,6 +132,92 @@ static int install_share(shamir_share_t **slot, const uint8_t *data, uint32_t le
 static int export_share(shamir_share_t **slot, uint8_t **out, uint32_t *out_len) {
     if (!slot || !*slot) return SECAGG_ERR_STATE;
     return serialize_share(*slot, out, out_len);
+}
+
+static int serialize_reveal_envelope(
+    uint8_t msg_type,
+    const secagg_session_id_t session_id,
+    const secagg_round_id_t round_id,
+    int sender_id,
+    int target_id,
+    const secagg_encrypted_share_t *enc,
+    const uint8_t signature[SECAGG_SIG_LEN],
+    uint32_t sig_len,
+    uint8_t **out,
+    uint32_t *out_len
+) {
+    if (!enc || !enc->kem_ciphertext || !enc->ciphertext || !out || !out_len) return SECAGG_ERR_PARAM;
+    if (!session_id) return SECAGG_ERR_PARAM;
+    size_t total = 1 + 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + 4
+        + 4 + enc->kem_ciphertext_len
+        + SECAGG_BOX_NONCE_LEN
+        + 4 + enc->ciphertext_len
+        + 4 + sig_len;
+    if (total > UINT32_MAX) return SECAGG_ERR_PARAM;
+    uint8_t *buf = (uint8_t *)malloc(total);
+    if (!buf) return SECAGG_ERR_MEMORY;
+    size_t pos = 0;
+    buf[pos++] = 1;
+    buf[pos++] = msg_type;
+    memcpy(buf + pos, session_id, SECAGG_SESSION_ID_LEN); pos += SECAGG_SESSION_ID_LEN;
+    memcpy(buf + pos, round_id, SECAGG_ROUND_ID_LEN); pos += SECAGG_ROUND_ID_LEN;
+    write_u32le(buf + pos, (uint32_t)sender_id); pos += 4;
+    write_u32le(buf + pos, (uint32_t)target_id); pos += 4;
+    write_u32le(buf + pos, enc->kem_ciphertext_len); pos += 4;
+    memcpy(buf + pos, enc->kem_ciphertext, enc->kem_ciphertext_len); pos += enc->kem_ciphertext_len;
+    memcpy(buf + pos, enc->nonce, SECAGG_BOX_NONCE_LEN); pos += SECAGG_BOX_NONCE_LEN;
+    write_u32le(buf + pos, enc->ciphertext_len); pos += 4;
+    memcpy(buf + pos, enc->ciphertext, enc->ciphertext_len); pos += enc->ciphertext_len;
+    write_u32le(buf + pos, sig_len); pos += 4;
+    memcpy(buf + pos, signature, sig_len); pos += sig_len;
+    *out = buf;
+    *out_len = (uint32_t)pos;
+    return SECAGG_OK;
+}
+
+static int parse_reveal_envelope(
+    const uint8_t *env,
+    uint32_t env_len,
+    uint8_t expected_msg_type,
+    secagg_session_id_t session_id_out,
+    secagg_round_id_t round_id_out,
+    int *sender_id_out,
+    int *target_id_out,
+    secagg_encrypted_share_t *enc_out,
+    uint8_t signature_out[SECAGG_SIG_LEN],
+    uint32_t *sig_len_out
+) {
+    if (!env || !session_id_out || !sender_id_out || !target_id_out || !enc_out || !signature_out || !sig_len_out) return SECAGG_ERR_PARAM;
+    if (env_len < 1 + 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + 4 + 4 + SECAGG_BOX_NONCE_LEN + 4 + 4) return SECAGG_ERR_PARAM;
+    memset(enc_out, 0, sizeof(*enc_out));
+    size_t pos = 0;
+    if (env[pos++] != 1) return SECAGG_ERR_PARAM;
+    if (env[pos++] != expected_msg_type) return SECAGG_ERR_PARAM;
+    memcpy(session_id_out, env + pos, SECAGG_SESSION_ID_LEN); pos += SECAGG_SESSION_ID_LEN;
+    memcpy(round_id_out, env + pos, SECAGG_ROUND_ID_LEN); pos += SECAGG_ROUND_ID_LEN;
+    *sender_id_out = (int)read_u32le(env + pos); pos += 4;
+    *target_id_out = (int)read_u32le(env + pos); pos += 4;
+    uint32_t kem_len = read_u32le(env + pos); pos += 4;
+    if (pos + kem_len + SECAGG_BOX_NONCE_LEN + 4 + 4 > env_len) return SECAGG_ERR_PARAM;
+    enc_out->kem_ciphertext = (uint8_t *)malloc(kem_len);
+    if (!enc_out->kem_ciphertext) return SECAGG_ERR_MEMORY;
+    memcpy(enc_out->kem_ciphertext, env + pos, kem_len); pos += kem_len;
+    enc_out->kem_ciphertext_len = kem_len;
+    memcpy(enc_out->nonce, env + pos, SECAGG_BOX_NONCE_LEN); pos += SECAGG_BOX_NONCE_LEN;
+    uint32_t ct_len = read_u32le(env + pos); pos += 4;
+    if (pos + ct_len + 4 > env_len) { transport_encrypted_share_free(enc_out); return SECAGG_ERR_PARAM; }
+    enc_out->ciphertext = (uint8_t *)malloc(ct_len);
+    if (!enc_out->ciphertext) { transport_encrypted_share_free(enc_out); return SECAGG_ERR_MEMORY; }
+    memcpy(enc_out->ciphertext, env + pos, ct_len); pos += ct_len;
+    enc_out->ciphertext_len = ct_len;
+    uint32_t sig_len = read_u32le(env + pos); pos += 4;
+    if (sig_len > SECAGG_SIG_LEN || pos + sig_len != env_len) {
+        transport_encrypted_share_free(enc_out);
+        return SECAGG_ERR_PARAM;
+    }
+    memcpy(signature_out, env + pos, sig_len);
+    *sig_len_out = sig_len;
+    return SECAGG_OK;
 }
 
 static int generate_client_identity(
@@ -335,14 +423,15 @@ secagg_client_handle_t *secagg_client_new(
     int client_id,
     int n_clients,
     uint32_t update_len,
+    const uint8_t *session_id,
     const uint8_t *round_id
 ) {
     if (client_id < 0 || client_id >= n_clients || n_clients < 1 || n_clients > SECAGG_MAX_CLIENTS) {
         set_error("secagg_client_new: invalid client_id=%d n_clients=%d", client_id, n_clients);
         return NULL;
     }
-    if (!round_id || update_len == 0) {
-        set_error("secagg_client_new: invalid round_id/update_len");
+    if (!session_id || !round_id || update_len == 0) {
+        set_error("secagg_client_new: invalid session_id/round_id/update_len");
         return NULL;
     }
 
@@ -363,7 +452,7 @@ secagg_client_handle_t *secagg_client_new(
 
     rc = client_round_init(
         &client->round, client_id, n_clients, (size_t)update_len,
-        round_id, sign_pk, sign_sk, box_pk, box_sk
+        session_id, round_id, sign_pk, sign_sk, box_pk, box_sk
     );
     secagg_secure_zero(sign_sk, sizeof(sign_sk));
     secagg_secure_zero(box_sk, sizeof(box_sk));
@@ -380,6 +469,7 @@ secagg_client_handle_t *secagg_client_new_with_identity(
     int client_id,
     int n_clients,
     uint32_t update_len,
+    const uint8_t *session_id,
     const uint8_t *round_id,
     const uint8_t *identity_data,
     uint32_t identity_len
@@ -388,8 +478,8 @@ secagg_client_handle_t *secagg_client_new_with_identity(
         set_error("secagg_client_new_with_identity: invalid client_id=%d n_clients=%d", client_id, n_clients);
         return NULL;
     }
-    if (!round_id || update_len == 0) {
-        set_error("secagg_client_new_with_identity: invalid round_id/update_len");
+    if (!session_id || !round_id || update_len == 0) {
+        set_error("secagg_client_new_with_identity: invalid session_id/round_id/update_len");
         return NULL;
     }
 
@@ -411,7 +501,7 @@ secagg_client_handle_t *secagg_client_new_with_identity(
 
     rc = client_round_init(
         &client->round, client_id, n_clients, (size_t)update_len,
-        round_id, sign_pk, sign_sk, box_pk, box_sk
+        session_id, round_id, sign_pk, sign_sk, box_pk, box_sk
     );
     if (rc != SECAGG_OK) {
         free(client);
@@ -470,6 +560,16 @@ int secagg_client_make_peer_kem_ciphertext(
     return client_round_make_peer_kem_ciphertext(&client->round, peer_id, kem_ct_out, kem_ct_len_out);
 }
 
+int secagg_client_make_peer_kem_envelope(
+    secagg_client_handle_t *client,
+    int peer_id,
+    uint8_t **env_out,
+    uint32_t *env_len_out
+) {
+    if (!client || !env_out || !env_len_out) return SECAGG_ERR_PARAM;
+    return peer_kem_make_envelope(&client->round, peer_id, env_out, env_len_out);
+}
+
 int secagg_client_accept_peer_kem_ciphertext(
     secagg_client_handle_t *client,
     int peer_id,
@@ -478,6 +578,16 @@ int secagg_client_accept_peer_kem_ciphertext(
 ) {
     if (!client) return SECAGG_ERR_PARAM;
     return client_round_accept_peer_kem_ciphertext(&client->round, peer_id, kem_ct, kem_ct_len);
+}
+
+int secagg_client_accept_peer_kem_envelope(
+    secagg_client_handle_t *client,
+    int peer_id,
+    const uint8_t *env,
+    uint32_t env_len
+) {
+    if (!client || !env) return SECAGG_ERR_PARAM;
+    return peer_kem_accept_envelope(&client->round, peer_id, env, env_len);
 }
 
 int secagg_client_build_shares(secagg_client_handle_t *client) {
@@ -503,6 +613,16 @@ int secagg_client_export_self_share(
     return export_share(&client->round.self_shares[recipient_id], share_out, share_len_out);
 }
 
+int secagg_client_export_encrypted_self_share(
+    secagg_client_handle_t *client,
+    int recipient_id,
+    uint8_t **env_out,
+    uint32_t *env_len_out
+) {
+    if (!client || recipient_id < 0 || recipient_id >= client->round.n_clients) return SECAGG_ERR_PARAM;
+    return peer_share_encrypt(&client->round, recipient_id, SECAGG_SHARE_TYPE_SELF, env_out, env_len_out);
+}
+
 int secagg_client_export_recovery_share(
     secagg_client_handle_t *client,
     int recipient_id,
@@ -511,6 +631,16 @@ int secagg_client_export_recovery_share(
 ) {
     if (!client || recipient_id < 0 || recipient_id >= client->round.n_clients) return SECAGG_ERR_PARAM;
     return export_share(&client->round.rec_shares[recipient_id], share_out, share_len_out);
+}
+
+int secagg_client_export_encrypted_recovery_share(
+    secagg_client_handle_t *client,
+    int recipient_id,
+    uint8_t **env_out,
+    uint32_t *env_len_out
+) {
+    if (!client || recipient_id < 0 || recipient_id >= client->round.n_clients) return SECAGG_ERR_PARAM;
+    return peer_share_encrypt(&client->round, recipient_id, SECAGG_SHARE_TYPE_RECOVERY, env_out, env_len_out);
 }
 
 int secagg_client_install_self_share(
@@ -523,6 +653,16 @@ int secagg_client_install_self_share(
     return install_share(&client->round.self_shares[owner_id], share_data, share_len);
 }
 
+int secagg_client_install_encrypted_self_share(
+    secagg_client_handle_t *client,
+    int sender_id,
+    const uint8_t *env,
+    uint32_t env_len
+) {
+    if (!client || !env || sender_id < 0 || sender_id >= client->round.n_clients) return SECAGG_ERR_PARAM;
+    return peer_share_decrypt_install(&client->round, sender_id, SECAGG_SHARE_TYPE_SELF, env, env_len);
+}
+
 int secagg_client_install_recovery_share(
     secagg_client_handle_t *client,
     int owner_id,
@@ -531,6 +671,87 @@ int secagg_client_install_recovery_share(
 ) {
     if (!client || owner_id < 0 || owner_id >= client->round.n_clients) return SECAGG_ERR_PARAM;
     return install_share(&client->round.rec_shares[owner_id], share_data, share_len);
+}
+
+int secagg_client_install_encrypted_recovery_share(
+    secagg_client_handle_t *client,
+    int sender_id,
+    const uint8_t *env,
+    uint32_t env_len
+) {
+    if (!client || !env || sender_id < 0 || sender_id >= client->round.n_clients) return SECAGG_ERR_PARAM;
+    return peer_share_decrypt_install(&client->round, sender_id, SECAGG_SHARE_TYPE_RECOVERY, env, env_len);
+}
+
+int secagg_client_make_self_reveal_envelope(
+    secagg_client_handle_t *client,
+    int target_id,
+    const uint8_t *server_box_pk,
+    uint32_t server_box_pk_len,
+    uint8_t **env_out,
+    uint32_t *env_len_out
+) {
+    if (!client || !server_box_pk || server_box_pk_len != SECAGG_BOX_PK_LEN || !env_out || !env_len_out)
+        return SECAGG_ERR_PARAM;
+    secagg_self_reveal_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    int rc = client_round_make_self_reveal(&client->round, target_id, server_box_pk, &msg);
+    if (rc != SECAGG_OK) return rc;
+    rc = serialize_reveal_envelope(
+        MSG_SELF_REVEAL,
+        msg.session_id,
+        msg.round_id,
+        msg.sender_id,
+        msg.target_id,
+        &msg.enc_share,
+        msg.signature,
+        msg.sig_len,
+        env_out,
+        env_len_out
+    );
+    transport_encrypted_share_free(&msg.enc_share);
+    return rc;
+}
+
+int secagg_client_make_recovery_reveal_envelope(
+    secagg_client_handle_t *client,
+    int target_id,
+    const uint8_t *server_box_pk,
+    uint32_t server_box_pk_len,
+    uint8_t **env_out,
+    uint32_t *env_len_out
+) {
+    if (!client || !server_box_pk || server_box_pk_len != SECAGG_BOX_PK_LEN || !env_out || !env_len_out)
+        return SECAGG_ERR_PARAM;
+    secagg_recovery_reveal_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    int rc = client_round_make_recovery_reveal(&client->round, target_id, server_box_pk, &msg);
+    if (rc != SECAGG_OK) return rc;
+    rc = serialize_reveal_envelope(
+        MSG_RECOVERY_REVEAL,
+        msg.session_id,
+        msg.round_id,
+        msg.sender_id,
+        msg.dropped_client_id,
+        &msg.enc_share,
+        msg.signature,
+        msg.sig_len,
+        env_out,
+        env_len_out
+    );
+    transport_encrypted_share_free(&msg.enc_share);
+    return rc;
+}
+
+int secagg_client_derive_peer_share_key(
+    secagg_client_handle_t *client,
+    int sender_id,
+    int receiver_id,
+    uint8_t *key_out,
+    uint32_t key_cap
+) {
+    if (!client || !key_out || key_cap < SECAGG_SEED_LEN) return SECAGG_ERR_PARAM;
+    return peer_share_derive_key(&client->round, sender_id, receiver_id, key_out);
 }
 
 int secagg_client_mask_update(
@@ -580,7 +801,7 @@ int secagg_client_export_state(
 
     const secagg_client_round_t *round = &client->round;
     size_t total =
-        4 + 4 + 4 + 4 + SECAGG_ROUND_ID_LEN +
+        4 + 4 + 4 + 4 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN +
         SECAGG_SIGN_PK_LEN + SECAGG_SIGN_SK_LEN +
         SECAGG_BOX_PK_LEN + SECAGG_BOX_SK_LEN +
         (size_t)SECAGG_MAX_CLIENTS * (4 + SECAGG_SIGN_PK_LEN + SECAGG_BOX_PK_LEN) +
@@ -589,7 +810,7 @@ int secagg_client_export_state(
         (size_t)SECAGG_MAX_CLIENTS * SECAGG_SEED_LEN +
         4 +
         (size_t)SECAGG_MAX_CLIENTS * SECAGG_SEED_LEN +
-        SECAGG_ROUND_ID_LEN +
+        SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN +
         4 + 4;
 
     for (int i = 0; i < SECAGG_MAX_CLIENTS; i++) {
@@ -605,10 +826,11 @@ int secagg_client_export_state(
     uint8_t *end = buf + total;
     int rc = SECAGG_OK;
 
-    rc = append_bytes(&cursor, end, (const uint8_t *)"SCS2", 4);
+    rc = append_bytes(&cursor, end, (const uint8_t *)"SCS3", 4);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->client_id);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->n_clients);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->update_len);
+    if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->session_id, SECAGG_SESSION_ID_LEN);
     if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->round_id, SECAGG_ROUND_ID_LEN);
     if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->sign_pk, SECAGG_SIGN_PK_LEN);
     if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->sign_sk, SECAGG_SIGN_SK_LEN);
@@ -633,6 +855,7 @@ int secagg_client_export_state(
     for (int i = 0; rc == SECAGG_OK && i < SECAGG_MAX_CLIENTS; i++) {
         rc = append_bytes(&cursor, end, round->mask.pairwise_seed[i], SECAGG_SEED_LEN);
     }
+    if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->mask.session_id, SECAGG_SESSION_ID_LEN);
     if (rc == SECAGG_OK) rc = append_bytes(&cursor, end, round->mask.round_id, SECAGG_ROUND_ID_LEN);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->shares_built);
     if (rc == SECAGG_OK) rc = append_u32(&cursor, end, (uint32_t)round->update_masked);
@@ -666,7 +889,9 @@ secagg_client_handle_t *secagg_client_import_state(
     const uint8_t *cursor = state_data;
     const uint8_t *end = state_data + state_len;
     int state_version = 0;
-    if ((size_t)(end - cursor) >= 4 && memcmp(cursor, "SCS2", 4) == 0) {
+    if ((size_t)(end - cursor) >= 4 && memcmp(cursor, "SCS3", 4) == 0) {
+        state_version = 3;
+    } else if ((size_t)(end - cursor) >= 4 && memcmp(cursor, "SCS2", 4) == 0) {
         state_version = 2;
     } else if ((size_t)(end - cursor) >= 4 && memcmp(cursor, "SCS1", 4) == 0) {
         state_version = 1;
@@ -685,13 +910,17 @@ secagg_client_handle_t *secagg_client_import_state(
         return NULL;
     }
 
+    secagg_session_id_t session_id = {0};
     secagg_round_id_t round_id = {0};
     uint8_t sign_pk[SECAGG_SIGN_PK_LEN] = {0};
     uint8_t sign_sk[SECAGG_SIGN_SK_LEN] = {0};
     uint8_t box_pk[SECAGG_BOX_PK_LEN] = {0};
     uint8_t box_sk[SECAGG_BOX_SK_LEN] = {0};
 
-    rc = read_bytes_field(&cursor, end, round_id, SECAGG_ROUND_ID_LEN);
+    if (state_version >= 3) {
+        rc = read_bytes_field(&cursor, end, session_id, SECAGG_SESSION_ID_LEN);
+    }
+    if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, round_id, SECAGG_ROUND_ID_LEN);
     if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, sign_pk, SECAGG_SIGN_PK_LEN);
     if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, sign_sk, SECAGG_SIGN_SK_LEN);
     if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, box_pk, SECAGG_BOX_PK_LEN);
@@ -712,6 +941,7 @@ secagg_client_handle_t *secagg_client_import_state(
         (int)client_id,
         (int)n_clients,
         (size_t)update_len,
+        session_id,
         round_id,
         sign_pk,
         sign_sk,
@@ -764,6 +994,11 @@ secagg_client_handle_t *secagg_client_import_state(
     if (state_version == 1) {
         client->round.mask.pairwise_base_mask = peer_keys_registered;
     }
+    if (state_version >= 3) {
+        if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, client->round.mask.session_id, SECAGG_SESSION_ID_LEN);
+    } else {
+        memcpy(client->round.mask.session_id, session_id, SECAGG_SESSION_ID_LEN);
+    }
     if (rc == SECAGG_OK) rc = read_bytes_field(&cursor, end, client->round.mask.round_id, SECAGG_ROUND_ID_LEN);
     if (rc == SECAGG_OK) rc = read_u32_field(&cursor, end, &shares_built);
     if (rc == SECAGG_OK) rc = read_u32_field(&cursor, end, &update_masked);
@@ -794,9 +1029,10 @@ secagg_client_handle_t *secagg_client_import_state(
 secagg_server_handle_t *secagg_server_new(
     int n_clients,
     uint32_t update_len,
+    const uint8_t *session_id,
     const uint8_t *round_id
 ) {
-    if (n_clients < 1 || n_clients > SECAGG_MAX_CLIENTS || !round_id || update_len == 0) {
+    if (n_clients < 1 || n_clients > SECAGG_MAX_CLIENTS || !session_id || !round_id || update_len == 0) {
         set_error("secagg_server_new: invalid args");
         return NULL;
     }
@@ -815,7 +1051,7 @@ secagg_server_handle_t *secagg_server_new(
         return NULL;
     }
 
-    rc = server_init(&server->round, n_clients, (size_t)update_len, round_id, box_pk, box_sk);
+    rc = server_init(&server->round, n_clients, (size_t)update_len, session_id, round_id, box_pk, box_sk);
     secagg_secure_zero(box_sk, sizeof(box_sk));
     if (rc != SECAGG_OK) {
         free(server);
@@ -914,6 +1150,64 @@ int secagg_server_install_recovery_share(
     return SECAGG_OK;
 }
 
+int secagg_server_accept_self_reveal_envelope(
+    secagg_server_handle_t *server,
+    const uint8_t *env,
+    uint32_t env_len
+) {
+    if (!server || !env) return SECAGG_ERR_PARAM;
+    secagg_self_reveal_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    int target = 0;
+    int rc = parse_reveal_envelope(
+        env,
+        env_len,
+        MSG_SELF_REVEAL,
+        msg.session_id,
+        msg.round_id,
+        &msg.sender_id,
+        &target,
+        &msg.enc_share,
+        msg.signature,
+        &msg.sig_len
+    );
+    if (rc != SECAGG_OK) return rc;
+    msg.msg_type = MSG_SELF_REVEAL;
+    msg.target_id = target;
+    rc = server_accept_self_reveal(&server->round, &msg);
+    transport_encrypted_share_free(&msg.enc_share);
+    return rc;
+}
+
+int secagg_server_accept_recovery_reveal_envelope(
+    secagg_server_handle_t *server,
+    const uint8_t *env,
+    uint32_t env_len
+) {
+    if (!server || !env) return SECAGG_ERR_PARAM;
+    secagg_recovery_reveal_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    int target = 0;
+    int rc = parse_reveal_envelope(
+        env,
+        env_len,
+        MSG_RECOVERY_REVEAL,
+        msg.session_id,
+        msg.round_id,
+        &msg.sender_id,
+        &target,
+        &msg.enc_share,
+        msg.signature,
+        &msg.sig_len
+    );
+    if (rc != SECAGG_OK) return rc;
+    msg.msg_type = MSG_RECOVERY_REVEAL;
+    msg.dropped_client_id = target;
+    rc = server_accept_recovery_reveal(&server->round, &msg);
+    transport_encrypted_share_free(&msg.enc_share);
+    return rc;
+}
+
 int secagg_server_recover_aggregate(
     secagg_server_handle_t *server,
     float *result_out
@@ -957,6 +1251,7 @@ secagg_sim_t *secagg_sim_new(int n_clients, uint32_t update_len,
 
     sim->n_clients  = n_clients;
     sim->update_len = update_len;
+    secagg_random_bytes(sim->session_id, SECAGG_SESSION_ID_LEN);
     memcpy(sim->round_id, round_id, SECAGG_ROUND_ID_LEN);
 
     return sim;
@@ -1003,7 +1298,7 @@ int secagg_sim_setup(secagg_sim_t *sim) {
 
     /* 3. Initialize server */
     rc = server_init(&sim->server, n, (size_t)sim->update_len,
-                     sim->round_id, sim->srv_box_pk, sim->srv_box_sk);
+                     sim->session_id, sim->round_id, sim->srv_box_pk, sim->srv_box_sk);
     if (rc != SECAGG_OK) {
         set_error("server_init failed: %d", rc);
         return rc;
@@ -1013,7 +1308,7 @@ int secagg_sim_setup(secagg_sim_t *sim) {
     for (int i = 0; i < n; i++) {
         rc = client_round_init(
             &sim->clients[i], i, n, (size_t)sim->update_len,
-            sim->round_id,
+            sim->session_id, sim->round_id,
             sim->sign_pk[i], sim->sign_sk[i],
             sim->box_pk[i],  sim->box_sk[i]
         );

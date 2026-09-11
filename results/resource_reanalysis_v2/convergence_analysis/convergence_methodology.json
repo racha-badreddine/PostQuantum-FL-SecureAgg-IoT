@@ -1,0 +1,295 @@
+{
+  "authoritative_metrics": {
+    "balanced_accuracy": "centralized_history[].balanced_accuracy",
+    "macro_f1": "centralized_history[].f1_macro",
+    "test_accuracy": "centralized_history[].accuracy",
+    "test_loss": "centralized_history[].test_loss"
+  },
+  "authoritative_per_round_source": "centralized_history in frozen main-run logs",
+  "convergence_definition": "Earliest round r such that five-seed mean metric(k) >= 0.99 * five-seed mean metric(50) for every k in r..50.",
+  "endpoint_cross_checks": {
+    "fedavg": [
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 42,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 52,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 62,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 72,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 82,
+        "test_loss_abs_delta": 0.0
+      }
+    ],
+    "fedmedian": [
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 42,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 52,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 62,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 72,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 82,
+        "test_loss_abs_delta": 0.0
+      }
+    ],
+    "fedprox": [
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 42,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 52,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 62,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 72,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 82,
+        "test_loss_abs_delta": 0.0
+      }
+    ],
+    "flower_secagg": [
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 42,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 52,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 62,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 72,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 82,
+        "test_loss_abs_delta": 0.0
+      }
+    ],
+    "pqsecagg": [
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 42,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 52,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 62,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 72,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 82,
+        "test_loss_abs_delta": 0.0
+      }
+    ],
+    "scaffold": [
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 42,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 52,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 62,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 72,
+        "test_loss_abs_delta": 0.0
+      },
+      {
+        "accuracy_abs_delta": 0.0,
+        "balanced_accuracy_abs_delta": 0.0,
+        "macro_f1_abs_delta": 0.0,
+        "seed": 82,
+        "test_loss_abs_delta": 0.0
+      }
+    ]
+  },
+  "frozen_commit": "0b972db93d3739d2eb8e7168e6306dcbc27762a2",
+  "frozen_tag": "final-pqsecagg-paper-experiment-freeze",
+  "generation_timestamp_utc": "2026-08-28T13:00:00+00:00",
+  "input_hashes": {
+    "results/paper_final/main_runs/fedavg/fedavg_seed_42_log.json": "be500d567a279f64d68f6ab131911955904a8631f9bf1fdb0ce057b8e7dd1e6e",
+    "results/paper_final/main_runs/fedavg/fedavg_seed_52_log.json": "079a0b2ff3728a2fc27996e11ea1083497ada0dfd6cbc8fa765af08447c2d02e",
+    "results/paper_final/main_runs/fedavg/fedavg_seed_62_log.json": "92020636b47e276ac67a4157eb75e99c396aea99c9080d71370b68d027da0253",
+    "results/paper_final/main_runs/fedavg/fedavg_seed_72_log.json": "8798246c6f566c59d76813f418e73956a4a7136a6c38440ade7c95b8714431ac",
+    "results/paper_final/main_runs/fedavg/fedavg_seed_82_log.json": "0df97b29a94ef32278314b63dfac76e8506b76011ee416cedabc748c04180387",
+    "results/paper_final/main_runs/fedmedian/fedmedian_seed_42_log.json": "6e6dfa54ba2ad7d6e1dcbf1165aa612f7bccd46d440ef91655e9fb23d1d5cef9",
+    "results/paper_final/main_runs/fedmedian/fedmedian_seed_52_log.json": "5de0238b1e120f7660ab0929ab894a1258899c526a63a88bc3a1d58f55b2f95f",
+    "results/paper_final/main_runs/fedmedian/fedmedian_seed_62_log.json": "cb82e1acd96217f6be660af2d9734684969d76bf376d14245e8ff86b2f413569",
+    "results/paper_final/main_runs/fedmedian/fedmedian_seed_72_log.json": "2ad8e0ffd32f27239c7b332230eb3fb0804ed1582e06e04b0e062b3f49aa4db0",
+    "results/paper_final/main_runs/fedmedian/fedmedian_seed_82_log.json": "1003859a14cd50e5c2d7677128addc92d54c166f8f1dce497943d707bdfe3668",
+    "results/paper_final/main_runs/fedprox/fedprox_seed_42_log.json": "254d69b9dcb6d4a43836cec17621649ef0ceb5c5850cd1f927b1bc23c9fadd95",
+    "results/paper_final/main_runs/fedprox/fedprox_seed_52_log.json": "2d6be88bf7fb02597d685d8397c6aefd5f3ee64d9964542d810f556622861bad",
+    "results/paper_final/main_runs/fedprox/fedprox_seed_62_log.json": "6f96140b22c8f71f2d89a331433b431b023775fa24f54fb37f69d5a1864b2e3e",
+    "results/paper_final/main_runs/fedprox/fedprox_seed_72_log.json": "5197165a0ec1199d4f4e9859b0dd838bbc685735df6456762c4f8472d1fbc80b",
+    "results/paper_final/main_runs/fedprox/fedprox_seed_82_log.json": "0b11ec9653c723c20502f307fd595580a967a34976d8d13f78fdaf035a13f40b",
+    "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_42_log.json": "8fa7c61aac343ba4e0c947f1dd97e7902e0d044101980989534721301c9e4eee",
+    "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_52_log.json": "abca6203bca207b332ebacbdf0458f302b51464aefb126e2ae6b775266155197",
+    "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_62_log.json": "7b471052bd719b7478dfad88892223276c6081b668057b0b28285201fd0b505a",
+    "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_72_log.json": "abdfcdfcaf9f06fe90c67fa589ffb827e248c57504fdb1afdd2f9d6f4afcad95",
+    "results/paper_final/main_runs/flower_secagg/flower_secagg_seed_82_log.json": "1bc54fc2c9e9b3452f8c92799000619ed2748ead8e1fd902026692314e007a1f",
+    "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_42_log.json": "4583298217b614436d9b8671119b59f48992a2fee92258c10d5723d5eb7435b0",
+    "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_52_log.json": "e6d1ab7c1aaeb59af34c7e949d3255ca7bcb38d8ad51e433fcd58ed21ffdaa98",
+    "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_62_log.json": "ee55e599401545be7797cc07c8e5a86a3430f7c874a3faa9c5ef85bd2b8b30b0",
+    "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_72_log.json": "ebe2f850cf5e348b67f42a26c53d82f4de251f8b8fc17f9b620bae153e0aa17e",
+    "results/paper_final/main_runs/pqsecagg/pqsecagg_seed_82_log.json": "6bccaaf381531ce51719e8b369e46d576d7b20bfe2dfaf55de0ac22028a41a88",
+    "results/paper_final/main_runs/scaffold/scaffold_seed_42_log.json": "f6932463acb8705f5511d50cf66a21afb0fc1090b984c3f6e3f91e87e66789e0",
+    "results/paper_final/main_runs/scaffold/scaffold_seed_52_log.json": "e77a9b2875c599e93cd6336d5d418c803961c60a728d5a1a1f4d34f47d507dea",
+    "results/paper_final/main_runs/scaffold/scaffold_seed_62_log.json": "6fdd8d37183f214cc9d93c72ac29150c5f32972109db25a3e6a6e24f930857f7",
+    "results/paper_final/main_runs/scaffold/scaffold_seed_72_log.json": "c6e14e04b10873fbcc71cd2c6a5e9e6f94b259bd98db547183ff5b6627c00cc6",
+    "results/paper_final/main_runs/scaffold/scaffold_seed_82_log.json": "5b0844b3252779d739307e24c0c61fc026d805fcf91e5a72cd1853f5301273a2",
+    "results/paper_final/statistics/main_per_seed_results.csv": "bf7c996cae0cd03cd32c20ebfa8ae0d88be9510ea9f0fcfc535a6524bce53538"
+  },
+  "interpretation_checks": {
+    "all_methods_stabilize_substantially_before_round_50": true,
+    "fixed_horizon_interpretation": "50 rounds should be described as a fixed common evaluation horizon, not as required for convergence.",
+    "pqsecagg_converges_later_than_fedavg": false,
+    "pqsecagg_converges_later_than_flower_secagg": true
+  },
+  "methods": {
+    "fedavg": "FedAvg",
+    "fedmedian": "FedMedian",
+    "fedprox": "FedProx",
+    "flower_secagg": "Flower SecAgg",
+    "pqsecagg": "PQSecAgg",
+    "scaffold": "SCAFFOLD"
+  },
+  "rounds": "1..50",
+  "script": "analysis/convergence_analysis/final_convergence_analysis.py",
+  "script_sha256": "c63e5d549f6d99580fa4af74791c6de27d995ec208992601dc14294263c46731",
+  "seeds": [
+    42,
+    52,
+    62,
+    72,
+    82
+  ],
+  "statistics_formula": "mean +/- t_(0.975, df=4) * sample_sd / sqrt(5); sample SD uses n-1 denominator."
+}

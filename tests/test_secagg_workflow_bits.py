@@ -13,7 +13,6 @@ def test_masked_fit_uses_active_client_bitmask() -> None:
     )
 
     agg.set_round_active_clients(1, [0, 2, 4])
-    agg._phase_client_states[0] = b"state"
 
     cfg = agg.get_fit_config(client_id=0, server_round=4)
 
@@ -29,8 +28,6 @@ def test_masked_fit_defaults_to_all_clients_when_active_set_missing() -> None:
         collect_keys_once=True,
         num_logical_rounds=2,
     )
-
-    agg._phase_client_states[0] = b"state"
 
     cfg = agg.get_fit_config(client_id=0, server_round=4)
 

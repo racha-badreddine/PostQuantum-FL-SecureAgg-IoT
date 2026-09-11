@@ -21,6 +21,11 @@ import struct
 import numpy as np
 
 
+SECAGG_CONTROL_VERSION = 1
+SECAGG_CONTROL_MESSAGE_TYPE = 0x20
+SECAGG_EMPTY_HASH = b"\x00" * 32
+
+
 def encode_arrays(arrays: list[np.ndarray]) -> bytes:
     parts: list[bytes] = []
     parts.append(struct.pack("<I", len(arrays)))
@@ -122,6 +127,46 @@ def encode_control_signable(
         struct.pack("<B", len(phase_b)),
         phase_b,
         struct.pack("<II", int(logical_round), int(client_id)),
+        struct.pack("<I", len(fields)),
+    ]
+    for key, value in fields:
+        key_b = key.encode("utf-8")
+        parts.append(struct.pack("<H", len(key_b)))
+        parts.append(key_b)
+        parts.append(struct.pack("<I", len(value)))
+        parts.append(value)
+    return b"".join(parts)
+
+
+def encode_server_control_signable(
+    *,
+    protocol_version: int = SECAGG_CONTROL_VERSION,
+    message_type: int = SECAGG_CONTROL_MESSAGE_TYPE,
+    session_id: bytes,
+    logical_round: int,
+    phase: str,
+    recipient_client_id: int,
+    participant_set_hash: bytes,
+    active_set_hash: bytes,
+    fields: list[tuple[str, bytes]],
+) -> bytes:
+    if len(session_id) != 32:
+        raise ValueError("session_id must be 32 bytes")
+    if len(participant_set_hash) != 32:
+        raise ValueError("participant_set_hash must be 32 bytes")
+    if len(active_set_hash) != 32:
+        raise ValueError("active_set_hash must be 32 bytes")
+    phase_b = phase.encode("utf-8")
+    parts: list[bytes] = [
+        struct.pack("<B", int(protocol_version)),
+        session_id,
+        struct.pack("<B", int(message_type)),
+        struct.pack("<I", int(logical_round)),
+        struct.pack("<H", len(phase_b)),
+        phase_b,
+        struct.pack("<I", int(recipient_client_id)),
+        participant_set_hash,
+        active_set_hash,
         struct.pack("<I", len(fields)),
     ]
     for key, value in fields:

@@ -63,13 +63,14 @@ int client_round_init(
     int                     client_id,
     int                     n_clients,
     size_t                  update_len,
+    const secagg_session_id_t session_id,
     const secagg_round_id_t round_id,
     const uint8_t           sign_pk[SECAGG_SIGN_PK_LEN],
     const uint8_t           sign_sk[SECAGG_SIGN_SK_LEN],
     const uint8_t           box_pk[SECAGG_BOX_PK_LEN],
     const uint8_t           box_sk[SECAGG_BOX_SK_LEN]
 ) {
-    if (!cr || !round_id || !sign_pk || !sign_sk || !box_pk || !box_sk)
+    if (!cr || !session_id || !round_id || !sign_pk || !sign_sk || !box_pk || !box_sk)
         return SECAGG_ERR_PARAM;
     if (client_id < 0 || client_id >= n_clients) return SECAGG_ERR_PARAM;
     if (n_clients > SECAGG_MAX_CLIENTS || update_len == 0) return SECAGG_ERR_PARAM;
@@ -78,13 +79,14 @@ int client_round_init(
     cr->client_id  = client_id;
     cr->n_clients  = n_clients;
     cr->update_len = update_len;
+    memcpy(cr->session_id, session_id, SECAGG_SESSION_ID_LEN);
     memcpy(cr->round_id, round_id, SECAGG_ROUND_ID_LEN);
     memcpy(cr->sign_pk,  sign_pk,  SECAGG_SIGN_PK_LEN);
     memcpy(cr->sign_sk,  sign_sk,  SECAGG_SIGN_SK_LEN);
     memcpy(cr->box_pk,   box_pk,   SECAGG_BOX_PK_LEN);
     memcpy(cr->box_sk,   box_sk,   SECAGG_BOX_SK_LEN);
 
-    return masks_init(&cr->mask, client_id, n_clients, update_len, round_id);
+    return masks_init(&cr->mask, client_id, n_clients, update_len, session_id, round_id);
 }
 
 /* ── Register peer keys ────────────────────────────────────────── */
@@ -324,9 +326,10 @@ int client_round_make_masked_msg(
     msg->msg_type   = MSG_MASKED_UPDATE;
     msg->sender_id  = cr->client_id;
     msg->update_len = (uint32_t)cr->update_len;
+    memcpy(msg->session_id, cr->session_id, SECAGG_SESSION_ID_LEN);
     memcpy(msg->round_id, cr->round_id, SECAGG_ROUND_ID_LEN);
 
-    size_t sb_cap = 1 + SECAGG_ROUND_ID_LEN + 4 + cr->update_len * 4;
+    size_t sb_cap = 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + cr->update_len * 4;
     uint8_t *sb = malloc(sb_cap);
     if (!sb) return SECAGG_ERR_MEMORY;
 
@@ -360,7 +363,7 @@ static int make_reveal_and_sign(
     int rc = transport_encrypt_share(share, server_box_pk, cr->box_sk, enc_out);
     if (rc != SECAGG_OK) return rc;
 
-    size_t total = 1 + SECAGG_ROUND_ID_LEN + 4 + 4
+    size_t total = 1 + SECAGG_SESSION_ID_LEN + SECAGG_ROUND_ID_LEN + 4 + 4
                  + 4 + enc_out->kem_ciphertext_len
                  + SECAGG_BOX_NONCE_LEN
                  + 4 + enc_out->ciphertext_len;
@@ -373,6 +376,7 @@ static int make_reveal_and_sign(
 
     size_t pos = 0;
     sb[pos++] = (uint8_t)msg_type;
+    memcpy(sb + pos, cr->session_id, SECAGG_SESSION_ID_LEN); pos += SECAGG_SESSION_ID_LEN;
     memcpy(sb + pos, cr->round_id, SECAGG_ROUND_ID_LEN); pos += SECAGG_ROUND_ID_LEN;
     write_u32le(sb + pos, (uint32_t)cr->client_id);      pos += 4;
     write_u32le(sb + pos, (uint32_t)target_id);          pos += 4;
@@ -413,6 +417,7 @@ int client_round_make_self_reveal(
     msg_out->msg_type  = MSG_SELF_REVEAL;
     msg_out->sender_id = cr->client_id;
     msg_out->target_id = target_client;
+    memcpy(msg_out->session_id, cr->session_id, SECAGG_SESSION_ID_LEN);
     memcpy(msg_out->round_id, cr->round_id, SECAGG_ROUND_ID_LEN);
 
     return make_reveal_and_sign(cr, target_client,
@@ -439,6 +444,7 @@ int client_round_make_recovery_reveal(
     msg_out->msg_type          = MSG_RECOVERY_REVEAL;
     msg_out->sender_id         = cr->client_id;
     msg_out->dropped_client_id = dropped_client;
+    memcpy(msg_out->session_id, cr->session_id, SECAGG_SESSION_ID_LEN);
     memcpy(msg_out->round_id, cr->round_id, SECAGG_ROUND_ID_LEN);
 
     return make_reveal_and_sign(cr, dropped_client,

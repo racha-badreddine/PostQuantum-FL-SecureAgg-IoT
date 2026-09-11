@@ -46,6 +46,7 @@ typedef struct {
 
 typedef struct {
     uint8_t  msg_type;
+    secagg_session_id_t session_id;
     secagg_round_id_t round_id;
     int32_t  sender_id;
     uint32_t update_len;
@@ -56,6 +57,7 @@ typedef struct {
 
 typedef struct {
     uint8_t  msg_type;
+    secagg_session_id_t session_id;
     secagg_round_id_t round_id;
     int32_t  sender_id;
     int32_t  target_id;
@@ -66,6 +68,7 @@ typedef struct {
 
 typedef struct {
     uint8_t  msg_type;
+    secagg_session_id_t session_id;
     secagg_round_id_t round_id;
     int32_t  sender_id;
     int32_t  dropped_client_id;
