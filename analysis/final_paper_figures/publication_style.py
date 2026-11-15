@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import re
+import warnings
 from dataclasses import dataclass
+from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib import font_manager as fm
 
 
 METHOD_LABELS = {
@@ -73,53 +77,116 @@ COMM_STYLES = {
 }
 
 
-# Preferred font matches the Computer Modern family used by the LaTeX body
-# text so figures read as part of the same document rather than pasted-in
-# matplotlib defaults, with a clean degrade path if it is not installed on
-# the rendering machine. matplotlib silently falls through this list (with
-# a findfont warning) rather than ever hard-failing, and DejaVu Sans is
-# listed only as the terminal safety net -- it is never the intended target.
-FONT_PRIMARY = "Latin Modern Sans"
-FONT_FALLBACKS = ("TeX Gyre Heros", "Liberation Sans", "DejaVu Sans")
-FONT_STACK = (FONT_PRIMARY, *FONT_FALLBACKS)
+# ---------------------------------------------------------------------------
+# Typeface
+# ---------------------------------------------------------------------------
+# The manuscript's workflow figures and table text are set in Arial, so every
+# data figure must be too. Arial is the only intended target.
+#
+# Why this is strict now: the earlier style listed "Latin Modern Sans" first
+# and let matplotlib silently fall through to DejaVu Sans when it was not
+# installed. That is exactly how DejaVu Sans ended up embedded in the
+# submitted PDF. `resolve_font()` therefore never falls through silently:
+#   * Arial found                -> used.
+#   * Arial missing              -> raises if require_arial=True, otherwise
+#                                   falls back to a *metric-identical* Arial
+#                                   clone (Liberation Sans / Arimo) with a loud
+#                                   warning, and the audit JSON records which
+#                                   font was actually embedded.
+#   * nothing suitable installed -> raises. DejaVu Sans is never used.
+FONT_PRIMARY = "Arial"
+FONT_METRIC_CLONES = ("Liberation Sans", "Arimo")
+
+
+def _family_available(name: str) -> bool:
+    return any(f.name == name for f in fm.fontManager.ttflist)
+
+
+def resolve_font(require_arial: bool = False) -> tuple[str, bool]:
+    """Return (family_name, is_true_arial)."""
+    if _family_available(FONT_PRIMARY):
+        return FONT_PRIMARY, True
+    if require_arial:
+        raise RuntimeError(
+            "Arial is not installed on this machine (required for the manuscript "
+            "figures). Install Arial or run this script on a machine that has it."
+        )
+    for clone in FONT_METRIC_CLONES:
+        if _family_available(clone):
+            warnings.warn(
+                f"Arial not found; using metric-compatible '{clone}' instead. "
+                "Layout is identical, but the PDF will embed this font, NOT Arial. "
+                "Re-run on a machine with Arial for the final submission files.",
+                stacklevel=2,
+            )
+            return clone, False
+    raise RuntimeError("Neither Arial nor a metric-compatible clone (Liberation Sans / Arimo) is installed.")
+
+
+def font_file(family: str) -> str:
+    return fm.findfont(fm.FontProperties(family=family), fallback_to_default=False)
+
+
+def embedded_pdf_fonts(pdf_path: Path) -> list[str]:
+    """Names of the fonts embedded in a matplotlib-written PDF (fonttype 42)."""
+    raw = Path(pdf_path).read_bytes()
+    names = {m.group(1).decode("latin-1") for m in re.finditer(rb"/FontName\s*/[A-Z]{6}\+([^\s/>\]]+)", raw)}
+    return sorted(names)
+
 
 INK = "#1A1A1A"
+
+# Physical width of every data figure. This equals the manuscript's \textwidth
+# (measured from the submitted PDF: text column 166.1 pt -> 560.9 pt = 394.8 pt
+# = 5.48 in). Every figure PDF is exported at EXACTLY this width, with no tight
+# bounding-box crop, so that \includegraphics[width=\textwidth] is a 1:1 placement.
+# A 1:1 placement is what guarantees the same point size on every figure; the
+# inconsistent text sizes in the submitted PDF came from figures drawn at
+# 3.5-7 in and then scaled by different factors in LaTeX.
+FIGURE_WIDTH_IN = 5.48
 
 
 @dataclass(frozen=True)
 class FigureStyle:
     font_family: str = FONT_PRIMARY
-    font_fallback_chain: tuple[str, ...] = FONT_STACK
-    axis_label_size: float = 9.5
-    tick_label_size: float = 8.5
-    legend_size: float = 8.5
-    panel_label_size: float = 9.5
-    annotation_size: float = 8.5
-    line_width: float = 1.5
-    marker_size: float = 4.5
-    spine_width: float = 0.7
-    grid_width: float = 0.5
-    grid_color: str = "#E0E0E0"
+    axis_label_size: float = 10.0
+    tick_label_size: float = 9.0
+    legend_size: float = 9.0
+    panel_label_size: float = 10.5
+    annotation_size: float = 9.0
+    line_width: float = 2.0
+    marker_size: float = 6.5
+    spine_width: float = 0.9
+    tick_length: float = 3.8
+    grid_width: float = 0.6
+    grid_color: str = "#DADADA"
     ink_color: str = INK
     ci_alpha: float = 0.16
+    edge_width: float = 0.9
+    cap_size: float = 3.5
     dpi: int = 600
+    figure_width_in: float = FIGURE_WIDTH_IN
 
 
 STYLE = FigureStyle()
 
 
-def apply_publication_style() -> FigureStyle:
+def apply_publication_style(require_arial: bool = False) -> FigureStyle:
+    family, _ = resolve_font(require_arial)
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
-            "font.sans-serif": list(STYLE.font_fallback_chain),
+            "font.sans-serif": [family],
             "font.size": STYLE.tick_label_size,
             "axes.labelsize": STYLE.axis_label_size,
             "axes.labelcolor": STYLE.ink_color,
+            "axes.labelpad": 4.0,
             "xtick.labelsize": STYLE.tick_label_size,
             "ytick.labelsize": STYLE.tick_label_size,
             "xtick.color": STYLE.ink_color,
             "ytick.color": STYLE.ink_color,
+            "xtick.major.pad": 3.0,
+            "ytick.major.pad": 3.0,
             "legend.fontsize": STYLE.legend_size,
             "axes.linewidth": STYLE.spine_width,
             "axes.facecolor": "white",
@@ -128,11 +195,29 @@ def apply_publication_style() -> FigureStyle:
             "savefig.edgecolor": "white",
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
+            "mathtext.fontset": "custom",
+            "mathtext.rm": family,
+            "mathtext.it": f"{family}:italic",
+            "mathtext.bf": f"{family}:bold",
+            "axes.unicode_minus": True,
             "axes.titlelocation": "left",
-            "hatch.linewidth": 0.6,
+            "hatch.linewidth": 0.8,
         }
     )
     return STYLE
+
+
+def set_margins(fig, *, left: float, right: float, bottom: float, top: float, **kwargs) -> None:
+    """Place the axes block using absolute margins in inches, so the layout is
+    deterministic and the exported figure keeps its exact physical size."""
+    w, h = fig.get_size_inches()
+    fig.subplots_adjust(
+        left=left / w,
+        right=1.0 - right / w,
+        bottom=bottom / h,
+        top=1.0 - top / h,
+        **kwargs,
+    )
 
 
 def finish_axis(ax, *, grid_axis: str | None = "y") -> None:
@@ -141,7 +226,7 @@ def finish_axis(ax, *, grid_axis: str | None = "y") -> None:
     for side in ("left", "bottom"):
         ax.spines[side].set_linewidth(STYLE.spine_width)
         ax.spines[side].set_color(STYLE.ink_color)
-    ax.tick_params(width=STYLE.spine_width, length=3.0, color=STYLE.ink_color)
+    ax.tick_params(width=STYLE.spine_width, length=STYLE.tick_length, color=STYLE.ink_color)
     if grid_axis:
         ax.grid(
             axis=grid_axis,
@@ -155,39 +240,13 @@ def finish_axis(ax, *, grid_axis: str | None = "y") -> None:
 
 def panel_label(ax, label: str) -> None:
     ax.text(
-        0.015,
-        0.985,
+        0.0,
+        1.0,
         label,
         transform=ax.transAxes,
         ha="left",
-        va="top",
+        va="bottom",
         fontsize=STYLE.panel_label_size,
-        fontweight="normal",
+        fontweight="bold",
         color=STYLE.ink_color,
-    )
-
-
-def side_legend(fig, ax_or_axes, *, x: float = 1.0, **kwargs) -> None:
-    """Place a shared legend to the right of the plot area(s), out of data
-    space and off the top/bottom margins.
-
-    Collects handles/labels from one axis (or the first of several with any),
-    so a single legend can represent styles shared across multi-panel
-    figures instead of repeating (and risking overlap) inside each panel.
-    """
-    axes = ax_or_axes if hasattr(ax_or_axes, "__len__") else [ax_or_axes]
-    handles, labels = [], []
-    for ax in axes:
-        handles, labels = ax.get_legend_handles_labels()
-        if handles:
-            break
-    fig.legend(
-        handles,
-        labels,
-        loc="center left",
-        bbox_to_anchor=(x, 0.5),
-        ncol=1,
-        frameon=False,
-        handlelength=1.4,
-        **kwargs,
     )

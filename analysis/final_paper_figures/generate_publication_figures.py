@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
+from matplotlib.ticker import MaxNLocator
 from PIL import Image, ImageDraw
 
 from publication_style import (
@@ -25,9 +26,12 @@ from publication_style import (
     METHOD_STYLES,
     STYLE,
     apply_publication_style,
+    embedded_pdf_fonts,
     finish_axis,
+    font_file,
     panel_label,
-    side_legend,
+    resolve_font,
+    set_margins,
 )
 
 
@@ -38,6 +42,8 @@ FROZEN_TAG = "final-pqsecagg-paper-experiment-freeze"
 SEEDS = [42, 52, 62, 72, 82]
 T_CRIT_95_DF4 = 2.7764451051977987
 FIXED_TIMESTAMP = "2026-08-29T00:00:00Z"
+INPUT_PINS = Path(__file__).resolve().parent / "figure_input_pins_submitted.json"
+FONT_INFO: dict[str, Any] = {}
 
 
 def sha256_file(path: Path) -> str:
@@ -88,19 +94,12 @@ def save_figure(fig: plt.Figure, stem: str, audit: dict[str, Any], timestamp: st
         "CreationDate": pdf_dt,
         "ModDate": pdf_dt,
     }
-    # pad_inches beyond the matplotlib default (0.1in) so rotated axis-label
-    # descenders (e.g. the "g" in "FedAvg"/"PQSecAgg") are never clipped by
-    # the tight bbox crop; this only pads the exported whitespace margin,
-    # it does not change fig.get_size_inches() / the recorded figure size.
-    label_pad_inches = 0.28
-    fig.savefig(pdf, bbox_inches="tight", pad_inches=label_pad_inches, metadata=pdf_meta)
-    fig.savefig(
-        png,
-        dpi=STYLE.dpi,
-        bbox_inches="tight",
-        pad_inches=label_pad_inches,
-        facecolor="white",
-    )
+    # No bbox_inches="tight": the exported page must be exactly
+    # STYLE.figure_width_in wide (= the manuscript \\textwidth) so that
+    # \\includegraphics[width=\\textwidth] places it at scale 1.0 and every
+    # figure keeps the same on-page point size.
+    fig.savefig(pdf, metadata=pdf_meta)
+    fig.savefig(png, dpi=STYLE.dpi, facecolor="white")
     with Image.open(png) as img:
         img.convert("RGB").save(png, dpi=(STYLE.dpi, STYLE.dpi))
     dims = tuple(float(v) for v in fig.get_size_inches())
@@ -109,8 +108,12 @@ def save_figure(fig: plt.Figure, stem: str, audit: dict[str, Any], timestamp: st
     audit["output_files"] = outputs
     audit["style"] = {
         "physical_figure_dimensions_in": dims,
-        "font_family": STYLE.font_family,
-        "font_fallback_chain": list(STYLE.font_fallback_chain),
+        "font_family_requested": STYLE.font_family,
+        "font_family_resolved": FONT_INFO.get("family"),
+        "font_is_true_arial": FONT_INFO.get("is_arial"),
+        "font_file": FONT_INFO.get("file"),
+        "embedded_pdf_fonts": embedded_pdf_fonts(pdf),
+        "latex_placement": "\\includegraphics[width=\\textwidth] (scale 1.0)",
         "axis_label_font_size_pt": STYLE.axis_label_size,
         "tick_font_size_pt": STYLE.tick_label_size,
         "legend_font_size_pt": STYLE.legend_size,
@@ -199,7 +202,7 @@ def fig_paired_performance(audit: dict[str, Any], timestamp: str) -> None:
     # read as sparse/unbalanced rather than a tight, formal forest plot.
     # An explicit ylim (below) plus this height keeps the rows visually
     # close together the way a print forest plot should look.
-    fig, ax = plt.subplots(figsize=(3.55, 2.0))
+    fig, ax = plt.subplots(figsize=(STYLE.figure_width_in, 2.55))
     ybase = np.arange(len(metrics))[::-1]
     for comp, label, marker, color, offset in comparisons:
         rows = summary[summary["comparison"] == comp].set_index("metric")
@@ -216,27 +219,30 @@ def fig_paired_performance(audit: dict[str, Any], timestamp: str) -> None:
             color=color,
             ecolor=color,
             elinewidth=STYLE.line_width,
-            capsize=2.5,
+            capsize=STYLE.cap_size,
+            capthick=STYLE.line_width * 0.8,
             markersize=STYLE.marker_size,
             label=label,
             linewidth=0,
         )
-    ax.axvline(0, color=STYLE.ink_color, linestyle="--", linewidth=0.85, zorder=1)
+    ax.axvline(0, color=STYLE.ink_color, linestyle="--", linewidth=1.1, zorder=1)
     ax.set_yticks(ybase)
     ax.set_yticklabels([metric_labels[m] for m in metrics])
     ax.set_ylim(-0.55, len(metrics) - 1 + 0.55)
     ax.set_xlabel("Paired difference (PQSecAgg - baseline)")
     ax.set_xlim(-lim, lim)
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 5, 10]))
     ax.legend(
         frameon=False,
-        loc="center left",
-        bbox_to_anchor=(1.02, 0.5),
-        ncol=1,
-        handlelength=1.4,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=2,
+        handlelength=1.8,
+        columnspacing=2.2,
+        borderaxespad=0.3,
     )
     finish_axis(ax, grid_axis="x")
-    fig.tight_layout()
-    fig.subplots_adjust(right=0.72)
+    set_margins(fig, left=1.28, right=0.30, bottom=0.56, top=0.58)
     entry = {
         "source_files": [source_entry(path)],
         "plotted_quantities": "Mean paired differences and Student-t 95% CIs for PQSecAgg minus FedAvg/Flower SecAgg.",
@@ -256,7 +262,7 @@ def fig_convergence(audit: dict[str, Any], timestamp: str) -> None:
     check_final_rounds(audit)
     acc = convergence_stats(methods, "accuracy")
     f1 = convergence_stats(methods, "f1_macro")
-    fig, axes = plt.subplots(1, 2, figsize=(7.15, 2.85), sharex=True)
+    fig, axes = plt.subplots(1, 2, figsize=(STYLE.figure_width_in, 2.95), sharex=True)
     for ax, df, ylabel, label in [
         (axes[0], acc, "Test accuracy", "(a)"),
         (axes[1], f1, "Macro-F1", "(b)"),
@@ -275,8 +281,8 @@ def fig_convergence(audit: dict[str, Any], timestamp: str) -> None:
                 linestyle=style["linestyle"],
                 marker=style["marker"],
                 markevery=10,
-                linewidth=STYLE.line_width,
-                markersize=STYLE.marker_size,
+                linewidth=1.7,
+                markersize=5.5,
                 label=style["label"],
             )
             ax.fill_between(x, lo, hi, color=style["color"], alpha=STYLE.ci_alpha, linewidth=0)
@@ -285,9 +291,20 @@ def fig_convergence(audit: dict[str, Any], timestamp: str) -> None:
         ax.set_ylabel(ylabel)
         panel_label(ax, label)
         finish_axis(ax, grid_axis="y")
-    fig.tight_layout(w_pad=1.7)
-    fig.subplots_adjust(right=0.88)
-    side_legend(fig, axes, x=0.895)
+        ax.set_xticks([10, 20, 30, 40, 50])
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=8, steps=[1, 2, 5, 10]))
+    set_margins(fig, left=0.90, right=0.22, bottom=0.55, top=0.64, wspace=0.36)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=3,
+        frameon=False,
+        handlelength=2.4,
+        columnspacing=2.4,
+    )
     entry = {
         "source_files": [
             source_entry(f"results/paper_final/main_runs/{m}/{m}_seed_{s}_log.json")
@@ -332,7 +349,7 @@ def fig_communication(audit: dict[str, Any], timestamp: str) -> None:
     # into its neighbors.
     labels = [METHOD_LABELS[m].replace(" ", "\n") for m in methods]
     components = ["parameter_downlink", "parameter_uplink", "protocol_control"]
-    fig, ax = plt.subplots(figsize=(3.65, 3.25))
+    fig, ax = plt.subplots(figsize=(STYLE.figure_width_in, 3.2))
     x = np.arange(len(methods))
     bottom = np.zeros(len(methods))
     for comp in components:
@@ -345,7 +362,7 @@ def fig_communication(audit: dict[str, Any], timestamp: str) -> None:
             width=0.58,
             color=to_rgba(style["color"], style["alpha"]),
             edgecolor=style["edgecolor"],
-            linewidth=0.6,
+            linewidth=STYLE.edge_width,
             hatch=style["hatch"],
             label=style["label"],
             zorder=2,
@@ -378,11 +395,11 @@ def fig_communication(audit: dict[str, Any], timestamp: str) -> None:
         loc="center left",
         bbox_to_anchor=(1.02, 0.5),
         ncol=1,
-        handlelength=1.4,
+        handlelength=1.6,
+        handleheight=1.1,
     )
     finish_axis(ax, grid_axis="y")
-    fig.tight_layout()
-    fig.subplots_adjust(right=0.80)
+    set_margins(fig, left=1.02, right=1.62, bottom=0.66, top=0.20)
 
     expected = {
         "fedavg": 554_968_000.0,
@@ -420,7 +437,7 @@ def fig_compute_sensitivity(audit: dict[str, Any], timestamp: str) -> None:
     sub = df[(df["scenario_group"] == "global_scale") & (df["method"] == "pqsecagg")].copy()
     sub["alpha"] = sub["scenario"].str.replace("GLOBAL_ALPHA_", "", regex=False).astype(float)
     sub = sub.sort_values("alpha")
-    fig, ax = plt.subplots(figsize=(3.55, 2.55))
+    fig, ax = plt.subplots(figsize=(STYLE.figure_width_in, 2.8))
     ax.plot(
         sub["alpha"],
         sub["relative_to_fedavg_time"],
@@ -435,14 +452,14 @@ def fig_compute_sensitivity(audit: dict[str, Any], timestamp: str) -> None:
     ax.scatter(
         [1.0],
         [float(baseline["relative_to_fedavg_time"])],
-        s=42,
+        s=80,
         marker=METHOD_STYLES["pqsecagg"]["marker"],
         facecolors="white",
         edgecolors=METHOD_STYLES["pqsecagg"]["color"],
-        linewidths=1.2,
+        linewidths=1.8,
         zorder=4,
     )
-    ax.axhline(1.0, color=STYLE.ink_color, linestyle="--", linewidth=0.85, zorder=1)
+    ax.axhline(1.0, color=STYLE.ink_color, linestyle="--", linewidth=1.1, zorder=1)
     ax.set_xlabel("Compute-scale multiplier alpha")
     ax.set_ylabel("PQSecAgg modeled time / FedAvg")
     ax.set_xticks(sub["alpha"].to_list())
@@ -450,7 +467,7 @@ def fig_compute_sensitivity(audit: dict[str, Any], timestamp: str) -> None:
     ymax = max(1.055, float(sub["relative_to_fedavg_time"].max()) + 0.006)
     ax.set_ylim(ymin, ymax)
     finish_axis(ax, grid_axis="y")
-    fig.tight_layout()
+    set_margins(fig, left=0.98, right=0.30, bottom=0.56, top=0.20)
     entry = {
         "source_files": [source_entry(path)],
         "plotted_quantities": "Global compute-speed sensitivity for PQSecAgg modeled total time normalized to FedAvg.",
@@ -483,7 +500,7 @@ def fig_dropout_threshold(audit: dict[str, Any], timestamp: str) -> None:
         ci_los.append(lo)
         ci_his.append(hi)
 
-    fig, axes = plt.subplots(1, 2, figsize=(7.15, 2.85))
+    fig, axes = plt.subplots(1, 2, figsize=(STYLE.figure_width_in, 2.9))
     counts_x = list(range(3, 11))
     counts_y = [dist.get(v, 0) for v in counts_x]
     # Below-threshold rounds (would abort under t=7) are the smaller,
@@ -492,11 +509,11 @@ def fig_dropout_threshold(audit: dict[str, Any], timestamp: str) -> None:
     colors = ["#BEBEBE" if v < 7 else "#595959" for v in counts_x]
     hatches = ["///" if v < 7 else "" for v in counts_x]
     bars = axes[0].bar(
-        counts_x, counts_y, color=colors, edgecolor=STYLE.ink_color, linewidth=0.6, width=0.72, zorder=2
+        counts_x, counts_y, color=colors, edgecolor=STYLE.ink_color, linewidth=STYLE.edge_width, width=0.72, zorder=2
     )
     for bar, hatch in zip(bars, hatches):
         bar.set_hatch(hatch)
-    axes[0].axvline(6.5, color=STYLE.ink_color, linestyle="--", linewidth=0.9, zorder=1)
+    axes[0].axvline(6.5, color=STYLE.ink_color, linestyle="--", linewidth=1.2, zorder=1)
     axes[0].set_xlabel("Active clients")
     axes[0].set_ylabel("Logical rounds")
     axes[0].set_xticks(counts_x)
@@ -516,7 +533,8 @@ def fig_dropout_threshold(audit: dict[str, Any], timestamp: str) -> None:
         linestyle=METHOD_STYLES["pqsecagg"]["linestyle"],
         linewidth=STYLE.line_width,
         markersize=STYLE.marker_size,
-        capsize=2.5,
+        capsize=STYLE.cap_size,
+        capthick=STYLE.line_width * 0.8,
         label="Empirical",
         zorder=3,
     )
@@ -537,14 +555,14 @@ def fig_dropout_threshold(audit: dict[str, Any], timestamp: str) -> None:
     axes[1].set_ylim(0, max(max(empirical), max(analytical)) + 0.09)
     panel_label(axes[1], "(b)")
     finish_axis(axes[1], grid_axis="y")
-    fig.tight_layout(w_pad=1.7)
-    fig.subplots_adjust(right=0.85)
+    set_margins(fig, left=0.90, right=0.22, bottom=0.55, top=0.34, wspace=0.42)
     axes[1].legend(
         frameon=False,
-        loc="center left",
-        bbox_to_anchor=(1.04, 0.5),
+        loc="upper left",
+        bbox_to_anchor=(0.0, 0.98),
         ncol=1,
-        handlelength=1.4,
+        handlelength=2.0,
+        borderaxespad=0.3,
     )
 
     t7_row = th[th["threshold"] == 7].iloc[0]
@@ -658,15 +676,41 @@ def inspect_outputs(audit: dict[str, Any]) -> None:
     }
 
 
+def verify_inputs_unchanged() -> dict[str, Any]:
+    """The restyle must not change a single plotted number. Instead of requiring
+    git HEAD to equal the frozen commit (HEAD has legitimately moved on since),
+    require every result file the figures read to be byte-identical to the one
+    used for the figures in the submitted manuscript."""
+    pins = json.loads(INPUT_PINS.read_text(encoding="utf-8"))
+    mismatched = [
+        rel
+        for rel, expected in pins["inputs"].items()
+        if sha256_file(ROOT / rel) != expected
+    ]
+    if mismatched:
+        raise RuntimeError(f"Result files differ from those used for the submitted figures: {mismatched}")
+    return {"pin_file": INPUT_PINS.name, "inputs_checked": len(pins["inputs"]), "all_match": True}
+
+
 def main() -> None:
-    apply_publication_style()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--require-arial",
+        action="store_true",
+        help="fail instead of falling back to a metric-compatible Arial clone when Arial is not installed",
+    )
+    args = parser.parse_args()
+    apply_publication_style(require_arial=args.require_arial)
+    family, is_arial = resolve_font(args.require_arial)
+    FONT_INFO.update(family=family, is_arial=is_arial, file=Path(font_file(family)).name)
     git_commit = run_git(["rev-parse", "HEAD"])
-    tag_commit = run_git(["rev-list", "-n", "1", FROZEN_TAG])
-    if git_commit != FROZEN_COMMIT or tag_commit != FROZEN_COMMIT:
-        raise RuntimeError(f"Frozen state mismatch: HEAD={git_commit}, tag={tag_commit}")
-    diff = run_git(["diff", "--name-only", "--", "results/paper_final", "src", "SecAgg", "configs", "models", "run_app.py"])
-    if diff:
-        raise RuntimeError(f"Protected frozen paths have diffs: {diff}")
+    try:
+        tag_commit = run_git(["rev-list", "-n", "1", FROZEN_TAG])
+    except subprocess.CalledProcessError:
+        tag_commit = None
+    input_check = verify_inputs_unchanged()
 
     timestamp = FIXED_TIMESTAMP
     audit: dict[str, Any] = {
@@ -675,7 +719,7 @@ def main() -> None:
         "frozen_tag": FROZEN_TAG,
         "current_commit": git_commit,
         "tag_commit": tag_commit,
-        "protected_path_diff_empty": True,
+        "input_pin_check": input_check,
         "style_helper": source_entry("analysis/final_paper_figures/publication_style.py"),
         "script": source_entry("analysis/final_paper_figures/generate_publication_figures.py"),
         "figures": {},
@@ -688,6 +732,17 @@ def main() -> None:
     fig_dropout_threshold(audit["figures"], timestamp)
     create_contact_sheet(audit["figures"], timestamp)
     inspect_outputs(audit)
+    font_check = {
+        rel: embedded_pdf_fonts(ROOT / rel) for rel in audit["output_hashes"] if rel.endswith(".pdf")
+    }
+    audit["font_check"] = {
+        "font_family_resolved": family,
+        "font_is_true_arial": is_arial,
+        "embedded_pdf_fonts": font_check,
+    }
+    stray = {rel: f for rel, f in font_check.items() if any("DejaVu" in n for n in f)}
+    if stray:
+        raise RuntimeError(f"DejaVu Sans leaked into figure PDFs: {stray}")
 
     audit_path = OUT_DIR / "figure_generation_audit.json"
     tmp = json.dumps(audit, indent=2, sort_keys=True)

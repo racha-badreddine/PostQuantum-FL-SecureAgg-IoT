@@ -1,7 +1,7 @@
 {
   "audit_file": {
     "path": "Figures\\results_final_publication\\figure_generation_audit.json",
-    "sha256_before_self_entry": "1982477ff7416343abf90c203561c396d28336f89cff51259ae8f6923b4c26e8"
+    "sha256_before_self_entry": "9807a802fe930c36f2c4354f6f257a8ef1310f843d6e6ecee38d10f5db552a51"
   },
   "consistency_checks": {
     "communication_label_uses_parameter_bearing_not_model_payload": true,
@@ -32,11 +32,11 @@
     "student_t_ci_for_paired_differences_read_from_authoritative_csv": true,
     "wilson_ci_for_empirical_threshold_abort": true
   },
-  "current_commit": "0b972db93d3739d2eb8e7168e6306dcbc27762a2",
+  "current_commit": "2677490b20b17c62fdb3cf99296f999508b743c0",
   "figures": {
     "contact_sheet": {
       "file": "Figures\\results_final_publication\\contact_sheet_publication_figures.png",
-      "sha256": "106858cfb35038eadeba93d9e408abaccb0f5629dcec7049ab5b8dc2d8e00b9c",
+      "sha256": "c0a4df4a5d7874b4b26c2a77bd60ffae05a4453196071f756e929bfa1d54de47",
       "source_pngs": [
         "Figures\\results_final_publication\\fig_paired_performance.png",
         "Figures\\results_final_publication\\fig_convergence_multiseed.png",
@@ -121,24 +121,25 @@
         }
       ],
       "style": {
-        "axis_label_font_size_pt": 9.5,
-        "font_fallback_chain": [
-          "Latin Modern Sans",
-          "TeX Gyre Heros",
-          "Liberation Sans",
-          "DejaVu Sans"
+        "axis_label_font_size_pt": 10.0,
+        "embedded_pdf_fonts": [
+          "ArialMT"
         ],
-        "font_family": "Latin Modern Sans",
-        "legend_font_size_pt": 8.5,
-        "line_width_pt": 1.5,
-        "marker_size_pt": 4.5,
+        "font_family_requested": "Arial",
+        "font_family_resolved": "Arial",
+        "font_file": "arial.ttf",
+        "font_is_true_arial": true,
+        "latex_placement": "\\includegraphics[width=\\textwidth] (scale 1.0)",
+        "legend_font_size_pt": 9.0,
+        "line_width_pt": 2.0,
+        "marker_size_pt": 6.5,
         "panel_label_format": "(a), (b) where applicable",
         "physical_figure_dimensions_in": [
-          3.65,
-          3.25
+          5.48,
+          3.2
         ],
         "png_dpi": 600,
-        "tick_font_size_pt": 8.5
+        "tick_font_size_pt": 9.0
       },
       "values_read_directly": [
         "Flower component totals from component audit",
@@ -180,24 +181,25 @@
         }
       ],
       "style": {
-        "axis_label_font_size_pt": 9.5,
-        "font_fallback_chain": [
-          "Latin Modern Sans",
-          "TeX Gyre Heros",
-          "Liberation Sans",
-          "DejaVu Sans"
+        "axis_label_font_size_pt": 10.0,
+        "embedded_pdf_fonts": [
+          "ArialMT"
         ],
-        "font_family": "Latin Modern Sans",
-        "legend_font_size_pt": 8.5,
-        "line_width_pt": 1.5,
-        "marker_size_pt": 4.5,
+        "font_family_requested": "Arial",
+        "font_family_resolved": "Arial",
+        "font_file": "arial.ttf",
+        "font_is_true_arial": true,
+        "latex_placement": "\\includegraphics[width=\\textwidth] (scale 1.0)",
+        "legend_font_size_pt": 9.0,
+        "line_width_pt": 2.0,
+        "marker_size_pt": 6.5,
         "panel_label_format": "(a), (b) where applicable",
         "physical_figure_dimensions_in": [
-          3.55,
-          2.55
+          5.48,
+          2.8
         ],
         "png_dpi": 600,
-        "tick_font_size_pt": 8.5
+        "tick_font_size_pt": 9.0
       },
       "values_read_directly": [
         "scenario",
@@ -306,24 +308,26 @@
         }
       ],
       "style": {
-        "axis_label_font_size_pt": 9.5,
-        "font_fallback_chain": [
-          "Latin Modern Sans",
-          "TeX Gyre Heros",
-          "Liberation Sans",
-          "DejaVu Sans"
+        "axis_label_font_size_pt": 10.0,
+        "embedded_pdf_fonts": [
+          "Arial-BoldMT",
+          "ArialMT"
         ],
-        "font_family": "Latin Modern Sans",
-        "legend_font_size_pt": 8.5,
-        "line_width_pt": 1.5,
-        "marker_size_pt": 4.5,
+        "font_family_requested": "Arial",
+        "font_family_resolved": "Arial",
+        "font_file": "arial.ttf",
+        "font_is_true_arial": true,
+        "latex_placement": "\\includegraphics[width=\\textwidth] (scale 1.0)",
+        "legend_font_size_pt": 9.0,
+        "line_width_pt": 2.0,
+        "marker_size_pt": 6.5,
         "panel_label_format": "(a), (b) where applicable",
         "physical_figure_dimensions_in": [
-          7.15,
-          2.85
+          5.48,
+          2.95
         ],
         "png_dpi": 600,
-        "tick_font_size_pt": 8.5
+        "tick_font_size_pt": 9.0
       },
       "values_read_directly": [
         "centralized_history.round",
@@ -380,24 +384,26 @@
         }
       ],
       "style": {
-        "axis_label_font_size_pt": 9.5,
-        "font_fallback_chain": [
-          "Latin Modern Sans",
-          "TeX Gyre Heros",
-          "Liberation Sans",
-          "DejaVu Sans"
+        "axis_label_font_size_pt": 10.0,
+        "embedded_pdf_fonts": [
+          "Arial-BoldMT",
+          "ArialMT"
         ],
-        "font_family": "Latin Modern Sans",
-        "legend_font_size_pt": 8.5,
-        "line_width_pt": 1.5,
-        "marker_size_pt": 4.5,
+        "font_family_requested": "Arial",
+        "font_family_resolved": "Arial",
+        "font_file": "arial.ttf",
+        "font_is_true_arial": true,
+        "latex_placement": "\\includegraphics[width=\\textwidth] (scale 1.0)",
+        "legend_font_size_pt": 9.0,
+        "line_width_pt": 2.0,
+        "marker_size_pt": 6.5,
         "panel_label_format": "(a), (b) where applicable",
         "physical_figure_dimensions_in": [
-          7.15,
-          2.85
+          5.48,
+          2.9
         ],
         "png_dpi": 600,
-        "tick_font_size_pt": 8.5
+        "tick_font_size_pt": 9.0
       },
       "values_read_directly": [
         "active_count_distribution",
@@ -427,24 +433,25 @@
         }
       ],
       "style": {
-        "axis_label_font_size_pt": 9.5,
-        "font_fallback_chain": [
-          "Latin Modern Sans",
-          "TeX Gyre Heros",
-          "Liberation Sans",
-          "DejaVu Sans"
+        "axis_label_font_size_pt": 10.0,
+        "embedded_pdf_fonts": [
+          "ArialMT"
         ],
-        "font_family": "Latin Modern Sans",
-        "legend_font_size_pt": 8.5,
-        "line_width_pt": 1.5,
-        "marker_size_pt": 4.5,
+        "font_family_requested": "Arial",
+        "font_family_resolved": "Arial",
+        "font_file": "arial.ttf",
+        "font_is_true_arial": true,
+        "latex_placement": "\\includegraphics[width=\\textwidth] (scale 1.0)",
+        "legend_font_size_pt": 9.0,
+        "line_width_pt": 2.0,
+        "marker_size_pt": 6.5,
         "panel_label_format": "(a), (b) where applicable",
         "physical_figure_dimensions_in": [
-          3.55,
-          2.0
+          5.48,
+          2.55
         ],
         "png_dpi": 600,
-        "tick_font_size_pt": 8.5
+        "tick_font_size_pt": 9.0
       },
       "values_read_directly": [
         "difference",
@@ -479,20 +486,48 @@
       }
     }
   },
+  "font_check": {
+    "embedded_pdf_fonts": {
+      "Figures\\results_final_publication\\fig_communication_comparison.pdf": [
+        "ArialMT"
+      ],
+      "Figures\\results_final_publication\\fig_compute_sensitivity.pdf": [
+        "ArialMT"
+      ],
+      "Figures\\results_final_publication\\fig_convergence_multiseed.pdf": [
+        "Arial-BoldMT",
+        "ArialMT"
+      ],
+      "Figures\\results_final_publication\\fig_dropout_threshold_analysis.pdf": [
+        "Arial-BoldMT",
+        "ArialMT"
+      ],
+      "Figures\\results_final_publication\\fig_paired_performance.pdf": [
+        "ArialMT"
+      ]
+    },
+    "font_family_resolved": "Arial",
+    "font_is_true_arial": true
+  },
   "frozen_commit": "0b972db93d3739d2eb8e7168e6306dcbc27762a2",
   "frozen_tag": "final-pqsecagg-paper-experiment-freeze",
   "generation_timestamp": "2026-08-29T00:00:00Z",
+  "input_pin_check": {
+    "all_match": true,
+    "inputs_checked": 24,
+    "pin_file": "figure_input_pins_submitted.json"
+  },
   "output_hashes": {
-    "Figures\\results_final_publication\\fig_communication_comparison.pdf": "9ce70351e29f66f4d993e27b08944f05d2e91506c17b0193c28877a49b8175b0",
-    "Figures\\results_final_publication\\fig_communication_comparison.png": "15fa8be86a4cde1c48fe8ae6dd92d5f0f0633a9dbfc950fd9c0f39d0bbda8e55",
-    "Figures\\results_final_publication\\fig_compute_sensitivity.pdf": "61ca5946053fa534a4118fe114b8d9bd792011c9797cc87153ad30c142ee109c",
-    "Figures\\results_final_publication\\fig_compute_sensitivity.png": "29de6bdab96c627ee287a08015391796605894466f30f1a5ce8e3101e6217fe9",
-    "Figures\\results_final_publication\\fig_convergence_multiseed.pdf": "b47669e4a3cb52294af6e7881d81d58f285da90b18f96b3a7216c2856b9cded5",
-    "Figures\\results_final_publication\\fig_convergence_multiseed.png": "b4fafb4e719df92649f061c852eb90fdeb7dd179c8c606e3f224b3daccf2c6fc",
-    "Figures\\results_final_publication\\fig_dropout_threshold_analysis.pdf": "a6fc5a9cbd142bee72f8f7fe7d2f454d394703ad9b36c5e6e8ca40086f650828",
-    "Figures\\results_final_publication\\fig_dropout_threshold_analysis.png": "5e3f1474c3501a6085c071279b59b16e17ca25362d6f2e65dc5657057d1366c2",
-    "Figures\\results_final_publication\\fig_paired_performance.pdf": "7e9965ece51be00dbb0fe36a12fac10ef36729fcdb43098f88536f0fe112400c",
-    "Figures\\results_final_publication\\fig_paired_performance.png": "66a27972ae5ce7991fc547d560f0a1eb22a10c2e279e259bf8720144e9dfb0bb"
+    "Figures\\results_final_publication\\fig_communication_comparison.pdf": "a3a85fd10dbe87fcc7c2a3faf8651222dd8aaa64a3dda18a7e141fda8662cd9a",
+    "Figures\\results_final_publication\\fig_communication_comparison.png": "94fa144d653560e57035a8981f2f87b236bdd665faa22a61d3294f2c20723942",
+    "Figures\\results_final_publication\\fig_compute_sensitivity.pdf": "6e0f97ecbf6fc7629ab489d5cb2c09e2f9d0cc2ced3054c91b644c2337df0ab7",
+    "Figures\\results_final_publication\\fig_compute_sensitivity.png": "93c205a7cb8bb1300567e94089c667016064d3b0ad4fa3696cd9ddb093570de6",
+    "Figures\\results_final_publication\\fig_convergence_multiseed.pdf": "9891e875c89ba0b648cef0e02a0379a9e4b505cc6a574567a625351fd8806ff7",
+    "Figures\\results_final_publication\\fig_convergence_multiseed.png": "1310f13efcd905eb6e0526679396e784ba28f4adbe022558318affa7fc8c7aa5",
+    "Figures\\results_final_publication\\fig_dropout_threshold_analysis.pdf": "6b6b7fe33a15783c5ac39855c75dd3a7418717cbb4d89a94b5bedeef82a24529",
+    "Figures\\results_final_publication\\fig_dropout_threshold_analysis.png": "96c4e5dc2ee2e0a0eeac32d42dbaad77aaf97ea90ac4dcee98772876a0a59b88",
+    "Figures\\results_final_publication\\fig_paired_performance.pdf": "87ed9f33f7fa92f404bff8ac608ec7bf1a94cc52da1604c8ec526f9d87d18fa7",
+    "Figures\\results_final_publication\\fig_paired_performance.png": "b6806602f5cf08cc9667534d79ed2a94f8e5c0abc417d11338e0c805ff5b18bc"
   },
   "pdf_existence": {
     "Figures\\results_final_publication\\fig_communication_comparison.pdf": true,
@@ -509,8 +544,8 @@
       ],
       "mode": "RGB",
       "pixel_size": [
-        2975,
-        2113
+        3288,
+        1920
       ]
     },
     "Figures\\results_final_publication\\fig_compute_sensitivity.png": {
@@ -520,8 +555,8 @@
       ],
       "mode": "RGB",
       "pixel_size": [
-        2312,
-        1702
+        3288,
+        1680
       ]
     },
     "Figures\\results_final_publication\\fig_convergence_multiseed.png": {
@@ -531,8 +566,8 @@
       ],
       "mode": "RGB",
       "pixel_size": [
-        4869,
-        1882
+        3288,
+        1770
       ]
     },
     "Figures\\results_final_publication\\fig_dropout_threshold_analysis.png": {
@@ -542,8 +577,8 @@
       ],
       "mode": "RGB",
       "pixel_size": [
-        4910,
-        1882
+        3288,
+        1740
       ]
     },
     "Figures\\results_final_publication\\fig_paired_performance.png": {
@@ -553,19 +588,18 @@
       ],
       "mode": "RGB",
       "pixel_size": [
-        2680,
-        1372
+        3288,
+        1530
       ]
     }
   },
-  "protected_path_diff_empty": true,
   "script": {
     "path": "analysis/final_paper_figures/generate_publication_figures.py",
-    "sha256": "26482c225a6f393120e1a9aaaaf0cb668c1624f8736a4dd8b989f3c6951ecdbd"
+    "sha256": "faf4d1581ddfd3ff55080d80018f06d9a24c8e4d29fc49e9f219d45eb2fe1743"
   },
   "style_helper": {
     "path": "analysis/final_paper_figures/publication_style.py",
-    "sha256": "c188bb2edbd2c9f7e18faf0fd007445a45f4a8d8e43c9d66697a63ec8e0002f8"
+    "sha256": "2668d7a17040189ecc9e10c27c3bea626b5eabc30ae77743fca4f8bdb21cb2da"
   },
   "tag_commit": "0b972db93d3739d2eb8e7168e6306dcbc27762a2"
 }
