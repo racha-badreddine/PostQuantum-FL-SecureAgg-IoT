@@ -1,0 +1,12 @@
+# analysis/final_paper_figures/ checks the SHA-256 of the result files against
+# the values recorded for the published figures. Line endings are part of those
+# hashes, so they are fixed here to give identical bytes on every OS.
+results/paper_final/**/*.json              text eol=crlf
+results/paper_final/**/*.csv               text eol=crlf
+results/resource_reanalysis_v2/**/*.json   text eol=lf
+results/resource_reanalysis_v2/**/*.csv    text eol=lf
+
+# `sha256sum -c` cannot read a checksum list with CRLF line endings.
+docs/*.txt   text eol=lf
+
+*.joblib binary

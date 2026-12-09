@@ -1,7 +1,16 @@
-pandas
-numpy
-torch
-scikit-learn
-wfdb
-tqdm
-flwr==1.28.0
+# Versions used for the published experiments (Python 3.12.10, Flower 1.28.0).
+flwr[simulation]==1.28.0
+torch==2.11.0
+numpy==2.4.3
+pandas==3.0.1
+scikit-learn==1.8.0
+scipy==1.17.1
+cryptography==46.0.6
+pycryptodome==3.23.0
+
+# Model artifacts, resource logging, figures, tests
+joblib==1.5.3
+psutil==7.2.2
+matplotlib==3.10.8
+pillow==12.1.1
+pytest==9.0.3

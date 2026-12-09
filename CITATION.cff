@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this code or these results, please cite the article below."
+title: "PQSecAgg: code and results"
+authors: &authors
+  - family-names: Badreddine
+    given-names: Racha
+  - family-names: "Gülçiçek"
+    given-names: Asude
+  - family-names: Perente
+    given-names: Rampia
+  - family-names: Mahmoud
+    given-names: Mohamed Ahmed Abdelsattar
+  - family-names: Tosun
+    given-names: Mustafa
+  - family-names: Bahtiyar
+    given-names: "Şerif"
+license: MIT
+repository-code: "https://github.com/racha-badreddine/PostQuantum-FL-SecureAgg-IoT"
+preferred-citation:
+  type: article
+  title: "PQSecAgg: A Post-Quantum Secure Aggregation Scheme for Federated Attack Classification on Resource-Constrained IoT Devices"
+  authors: *authors
+  journal: "Journal of Cybersecurity and Privacy"
+  year: 2026
+  volume: 6
+  issue: 6
+  start: 215
+  doi: 10.3390/jcp6060215
+  url: "https://www.mdpi.com/2624-800X/6/6/215"

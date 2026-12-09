@@ -5,7 +5,8 @@ $configs = @(
     ".\configs\app_config_fedprox.json",
     ".\configs\app_config_fedmedian.json",
     ".\configs\app_config_scaffold.json",
-    ".\configs\app_config_secagg.json"
+    ".\configs\app_config_secagg.json",
+    ".\configs\app_config_flower_secagg.json"
 )
 
 $python = ".\.venv\Scripts\python.exe"
