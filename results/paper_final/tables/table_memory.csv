@@ -1,4 +1,0 @@
-profile,nominal_ram_bytes,nominal_ram_mb_decimal,training_state_requirement_bytes,model_parameter_bytes,gradient_bytes,optimizer_state_bytes,training_state_exceeds_2_000_000B,training_state_exceeds_2MiB,full_stack_feasible,criterion
-ultra_low,2000000,2.0,2219872,554968,554968,1109936,True,True,False,training-state bytes <= nominal RAM; host RSS retained separately and not model-only
-low,512000000,512.0,2219872,554968,554968,1109936,True,True,True,training-state bytes <= nominal RAM; host RSS retained separately and not model-only
-medium,2048000000,2048.0,2219872,554968,554968,1109936,True,True,True,training-state bytes <= nominal RAM; host RSS retained separately and not model-only
