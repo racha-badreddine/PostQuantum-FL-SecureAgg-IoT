@@ -146,7 +146,7 @@ python -m pytest -q
 ## Citation
 
 ```bibtex
-@article{badreddine2026pqsecagg,
+@article{2026pqsecagg,
   author  = {Badreddine, Racha and G{\"u}l{\c{c}}i{\c{c}}ek, Asude and Perente, Rampia and Mahmoud, Mohamed Ahmed Abdelsattar and Tosun, Mustafa and Bahtiyar, {\c{S}}erif},
   title   = {{PQSecAgg}: A Post-Quantum Secure Aggregation Scheme for Federated Attack Classification on Resource-Constrained {IoT} Devices},
   journal = {Journal of Cybersecurity and Privacy},
