@@ -1,4 +1,0 @@
-method,model_bytes_mean,protocol_bytes_mean,total_serialized_payload_bytes_mean,overhead_vs_fedavg_mean_ratio,accounting_label
-fedavg,554968000.0,0.0,554968000.0,1.0,serialized application payload bytes
-flower_secagg,1104450320.0,8783000.0,1113233320.0,2.0059414596877656,serialized application payload bytes
-pqsecagg,554968000.0,31604510.0,586572510.0,1.0569483465713339,serialized application payload bytes

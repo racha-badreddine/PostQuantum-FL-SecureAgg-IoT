@@ -1,6 +1,6 @@
 # PQSecAgg: Post-Quantum Secure Aggregation for Federated IoT Attack Classification
 
-Code and results for the article:
+Code for the article:
 
 > R. Badreddine, A. Gülçiçek, R. Perente, M. A. A. Mahmoud, M. Tosun, Ş. Bahtiyar.
 > **PQSecAgg: A Post-Quantum Secure Aggregation Scheme for Federated Attack Classification on Resource-Constrained IoT Devices.**
@@ -9,7 +9,7 @@ Code and results for the article:
 
 PQSecAgg combines ML-KEM-768, ML-DSA-65, Shamir secret sharing and pairwise masking so that a federated server only learns the aggregate of the client updates. It is evaluated on CICIoT2023 (8 classes, 10 clients, 50 rounds) against FedAvg, FedProx, SCAFFOLD, FedMedian and Flower SecAgg.
 
-## Results
+## Results reported in the paper
 
 Round 50, mean ± SD over seeds 42, 52, 62, 72 and 82:
 
@@ -33,11 +33,7 @@ Serialized application payload relative to FedAvg: PQSecAgg 1.057×, Flower SecA
 | `configs/` | Experiment configurations |
 | `run_app.py` | Runs one experiment |
 | `tools/final_revision_experiments.py` | Runs the full set of paper experiments |
-| `tools/verify_paper_results.py` | Recomputes the paper's numbers from the raw logs |
-| `analysis/` | Secondary analyses and figure generation |
-| `results/paper_final/` | Frozen run logs, configs, statistics and tables used in the paper |
-| `results/resource_reanalysis_v2/` | Communication, compute, memory and convergence analyses |
-| `Figures/results_final_publication/` | Data figures in their publication style |
+| `docs/` | Checksums of the dataset files |
 | `tests/` | Test suite |
 
 ## Installation
@@ -51,32 +47,11 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-The published runs were CPU-only.
+The published runs used Python 3.12.10 on Windows 11, on CPU only.
 
-## Reproducing the paper
+## Reproducing the experiments
 
-### 1. Check the reported numbers (no dataset, a few seconds)
-
-```bash
-python tools/verify_paper_results.py
-```
-
-Recomputes the classification table, dropout statistics and threshold sensitivity from the per-run logs and fails if they differ from the frozen summaries.
-
-### 2. Regenerate the data figures (no dataset)
-
-```bash
-python analysis/final_paper_figures/generate_publication_figures.py
-```
-
-- Run it inside a git clone, not a ZIP download.
-- The script refuses to run if any input file differs from the one used for the paper.
-- Arial is used when installed; otherwise Liberation Sans or Arimo.
-- It overwrites `Figures/results_final_publication/`.
-
-`analysis/convergence_analysis/` and `analysis/resource_model_v2/` rebuild the secondary analyses from the same logs. They rewrite timestamps and hashes under `results/resource_reanalysis_v2/`; use `git restore results` to discard that.
-
-### 3. Build the native library (needed for PQSecAgg)
+### 1. Build the native library (needed for PQSecAgg)
 
 Requires CMake 3.16+, a C compiler, libsodium, OpenSSL and [liboqs](https://github.com/open-quantum-safe/liboqs).
 
@@ -103,7 +78,7 @@ cmake --build SecAgg/build --config Release
 
 The default reconstruction threshold is 7. Builds for 6 and 8 are produced too and are selected with `SECAGG_BRIDGE_VARIANT=t6` or `t8`.
 
-### 4. Get the dataset
+### 2. Get the dataset
 
 Download [CICIoT2023](https://www.unb.ca/cic/datasets/iotdataset-2023.html) and put the 63 merged CSV files (`Merged01.csv` to `Merged63.csv`) in `data/MERGED_CSV/`. To confirm you have the same files (Git Bash on Windows):
 
@@ -113,7 +88,7 @@ cd data/MERGED_CSV && sha256sum -c ../../docs/ciciot2023_sha256.txt
 
 The dataset is not redistributed here. Please cite its authors: Neto et al., *Sensors* 2023, 23(13), 5941, [doi:10.3390/s23135941](https://doi.org/10.3390/s23135941).
 
-### 5. Rerun the experiments
+### 3. Run the experiments
 
 A single run:
 
@@ -127,15 +102,14 @@ The full set (all six methods, five seeds, ten dropout seeds):
 python tools/final_revision_experiments.py --priority 6
 ```
 
-Output goes to `results/final_revision/`, leaving the frozen results untouched. Compare `statistics/main_summary_statistics.csv` there with the one in `results/paper_final/`. Each 50-round run took 16 to 20 minutes on a 32-thread desktop CPU, so allow many hours for the full set. Completed runs are skipped on restart.
+Output goes to `results/final_revision/`. Compare `statistics/main_summary_statistics.csv` there with the table above. Each 50-round run took 16 to 20 minutes on a 32-thread desktop CPU, so allow many hours for the full set. Completed runs are skipped on restart.
 
 ## What to expect from a rerun
 
 - Seeds fix the data sampling, partitioning, client profiles and dropout patterns. Metrics may still differ slightly across machines and library builds.
 - Keys are generated fresh on every run.
 - Timings depend on hardware. Device heterogeneity, energy and memory figures come from an analytical model, not from physical devices.
-- The experiment environment is recorded in `results/paper_final/manifest/experiment_manifest.json`.
-- `results/resource_reanalysis_v2/communication_accounting_audit/` is provided as frozen output; no script here regenerates it.
+- Run logs and the scripts for the paper's data figures are not included in this repository.
 
 ## Tests
 
@@ -146,7 +120,7 @@ python -m pytest -q
 ## Citation
 
 ```bibtex
-@article{badreddine2026pqsecagg,
+@article{2026pqsecagg,
   author  = {Badreddine, Racha and G{\"u}l{\c{c}}i{\c{c}}ek, Asude and Perente, Rampia and Mahmoud, Mohamed Ahmed Abdelsattar and Tosun, Mustafa and Bahtiyar, {\c{S}}erif},
   title   = {{PQSecAgg}: A Post-Quantum Secure Aggregation Scheme for Federated Attack Classification on Resource-Constrained {IoT} Devices},
   journal = {Journal of Cybersecurity and Privacy},

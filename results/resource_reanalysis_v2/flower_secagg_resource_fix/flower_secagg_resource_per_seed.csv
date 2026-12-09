@@ -1,6 +1,0 @@
-method,seed,frozen_modeled_total_experiment_time_s,corrected_modeled_total_experiment_time_s,time_delta_s,frozen_modeled_total_energy_j,corrected_modeled_total_energy_j,energy_delta_j,correction_basis
-flower_secagg,42,63233.30535,109737.498698,46504.193348,56989.0999,67153.056475,10163.956575,post_hoc_flower_payload_reanalysis_no_flower_rerun
-flower_secagg,52,63233.30535,109737.498698,46504.193348,56989.0999,67153.056475,10163.956575,post_hoc_flower_payload_reanalysis_no_flower_rerun
-flower_secagg,62,63233.30535,109737.498698,46504.193348,56989.0999,67153.056475,10163.956575,post_hoc_flower_payload_reanalysis_no_flower_rerun
-flower_secagg,72,63233.30535,109737.498698,46504.193348,56989.0999,67153.056475,10163.956575,post_hoc_flower_payload_reanalysis_no_flower_rerun
-flower_secagg,82,63233.30535,109737.498698,46504.193348,56989.0999,67153.056475,10163.956575,post_hoc_flower_payload_reanalysis_no_flower_rerun

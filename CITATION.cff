@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use this code or these results, please cite the article below."
-title: "PQSecAgg: code and results"
+message: "If you use this code, please cite the article below."
+title: "PQSecAgg: code"
 authors: &authors
   - family-names: Badreddine
     given-names: Racha

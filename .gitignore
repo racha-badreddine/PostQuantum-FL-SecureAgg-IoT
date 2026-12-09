@@ -62,3 +62,8 @@ Testing/
 # Output of tools/final_revision_experiments.py reruns
 results/final_revision/
 .tmp_pytest_cache/
+
+# Kept locally, not published
+results/
+Figures/
+analysis/

@@ -1,7 +1,0 @@
-method,method_label,accuracy_round50_mean,accuracy_99pct_threshold,accuracy_convergence_round,macro_f1_round50_mean,macro_f1_99pct_threshold,macro_f1_stabilization_round
-fedavg,FedAvg,0.818924,0.81073476,8,0.623483773712,0.617248935975,28
-fedprox,FedProx,0.81331,0.8051769,5,0.614865738743,0.608717081356,46
-scaffold,SCAFFOLD,0.818176,0.80999424,5,0.618273873502,0.612091134767,22
-fedmedian,FedMedian,0.815598,0.80744202,3,0.617834090678,0.611655749771,19
-flower_secagg,Flower SecAgg,0.814698,0.80655102,3,0.622954691989,0.616725145069,20
-pqsecagg,PQSecAgg,0.817254,0.80908146,4,0.622049140506,0.615828649101,29

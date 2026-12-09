@@ -1,4 +1,0 @@
-original_claim,old_value,new_value,reason_changed,manuscript_section
-private state sync communication,superseded artifacts removed,secagg_state_sync_bytes=0,client-local state final code,Communication
-redundant non-training model traffic,superseded artifacts removed,PQSecAgg non-training model bytes=0,accounting correction,Communication
-energy mJ/MJ interpretation,superseded artifacts removed,modeled_energy_j,unit correction,Resource evaluation
